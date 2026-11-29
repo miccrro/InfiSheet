@@ -1974,7 +1974,7 @@ body.resizing .node-resize { opacity: 1; }
 }
 #appSettings .wf-list .tip { margin: 6px 4px; }
 #appSettings .wf-item {
-  display: grid; grid-template-columns: 16px 22px minmax(0, 1fr) auto auto 22px 22px 22px 22px;
+  display: grid; grid-template-columns: 16px 22px minmax(0, 1fr) auto 22px 22px 22px 22px;
   align-items: center; gap: 6px; padding: 3px 5px; border-radius: 7px;
 }
 #appSettings .wf-item:hover { background: rgba(255, 255, 255, 0.05); }
@@ -2984,8 +2984,6 @@ button.primary:hover,
    它不压暗（.gen-ref:not(.primary) img 会压到 0.55），因为它不是「可能用不上」的备选。 */
 .gen-ref.gen-ref-style { outline: 1px solid rgba(110, 168, 254, 0.5); outline-offset: 1px; }
 .gen-ref.gen-ref-style img { opacity: 1; }
-/* 这一格的 ✕ 常显（参考图那排是悬停才出）：风格只有一个，「怎么取消」得一眼看得见 */
-.gen-ref.gen-ref-style .gen-ref-x { opacity: 0.9; }
 .gen-ref-tag {
   position: absolute; left: 3px; bottom: 3px; padding: 1px 4px;
   border-radius: 4px; font-size: 9px; line-height: 1.2;
@@ -3006,7 +3004,7 @@ button.primary:hover,
   background: rgba(0, 0, 0, 0.62); border: none; color: #fff;
   opacity: 0; transition: opacity 0.12s;
 }
-.gen-ref:hover .gen-ref-x { opacity: 1; }
+.gen-ref:hover .gen-ref-x, .gen-ref:focus-within .gen-ref-x { opacity: 1; }
 
 /* @ 素材引用菜单：搜索 + 「已关联 / 全部素材」两页。id 选择器是为了压过底部的通用 button 规则 */
 #refMenu {
@@ -3489,24 +3487,24 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
    按钮在生成面板的 chips 行（「清空」右边），面板是挂在 body 上的 .popmenu ——
    挂在面板里的话，面板本身有 backdrop-filter，会把 position:fixed 的子元素
    重新锚到它自己身上（和队列面板踩过的是同一个坑）。 */
-.gen-chips .chip.gen-style { flex: 0 0 auto; }
-.gen-chips .chip.gen-style.on {
-  color: #d6e4ff; background: rgba(110, 168, 254, 0.16);
-  border-color: rgba(110, 168, 254, 0.45);
+.chip.gen-style { flex: 0 0 auto; }
+.chip.gen-style.on {
+  color: #ccc; background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
 }
-.gen-chips .chip.gen-style .gs-name {
+.chip.gen-style .gs-name {
   max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* 套用风格后左边那颗换成缩略图：18px 的圆角小方块，比调色盘图标多一眼辨识度 */
-.gen-chips .chip.gen-style .gs-ico {
+.chip.gen-style .gs-ico {
   width: 13px; height: 13px; flex: 0 0 auto;
   display: grid; place-items: center;
 }
-.gen-chips .chip.gen-style.has-thumb .gs-ico {
+.chip.gen-style.has-thumb .gs-ico {
   width: 18px; height: 18px; border-radius: 5px; overflow: hidden;
   background: rgba(255, 255, 255, 0.08);
 }
-.gen-chips .chip.gen-style .gs-ico img {
+.chip.gen-style .gs-ico img {
   width: 100%; height: 100%; object-fit: cover; display: block;
 }
 
@@ -4794,3 +4792,316 @@ body.home-multi #recentList .pc-check { opacity: 1; }
   border-color: rgba(122, 162, 255, 0.55);
   background: rgba(122, 162, 255, 0.08);
 }
+
+/* Generation workspace: separate preview, tab header, inset editor. */
+.generation-node .unified-generator:not(.op-on):not(.in-big) {
+  padding: 5px;
+  background: #141414;
+  border: 1px solid #2b2b2b;
+  border-radius: 22px;
+  box-shadow: 0 4px 16px #0005;
+  --gp-gap: calc(16px * var(--gp-k, 1));
+}
+.generation-tabs {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  gap: 0;
+  padding: 0 8px 5px;
+}
+.generation-tabs button[role="tab"] {
+  height: 26px;
+  padding: 0 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: #aaa;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.generation-tabs button[role="tab"] + button[role="tab"] { border-left: 1px solid #303030; }
+.generation-tabs button[aria-selected="true"] { color: #fff; font-weight: 600; }
+.generation-tabs button:hover { color: #fff; }
+.generation-tabs .gen-expand {
+  margin-left: auto;
+  width: 26px; height: 26px; padding: 4px;
+  background: transparent; border: 0; color: #999;
+}
+.generation-editor {
+  background: #1e1e1e;
+  border: 1px solid #2b2b2b;
+  border-radius: 17px;
+  padding: 12px;
+}
+.unified-generator:not(.op-on) .gen-chips { align-items: flex-start; margin-bottom: 4px; }
+.unified-generator:not(.op-on) .gen-chips .gen-upload,
+.unified-generator:not(.op-on) .gen-chips .gen-material,
+.unified-generator.video-generator:not(.op-on) .gen-chips-main .chip:nth-child(2) {
+  flex-direction: column;
+  height: 46px; min-width: 40px; padding: 6px;
+  gap: 3px; font-size: 10px;
+  border: 1px solid #303030; background: #252525;
+}
+.unified-generator .gen-chips-main { gap: 8px; }
+.unified-generator .gen-chips-main > .chip:not(.gen-upload):not(.gen-material) { align-self: flex-end; }
+.unified-generator .gen-prompt { min-height: 74px; color: #ddd; }
+.unified-generator .gen-bar { border-top: 0; padding-top: 8px; }
+.unified-generator .gen-send,
+.unified-generator .gen-run {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: #383838; border: 1px solid #505050; color: #eee;
+}
+
+.generation-node.image .thumb.is-empty {
+  aspect-ratio: 16 / 9;
+  height: auto; min-height: 0;
+  background: #1e1e1e;
+  border: 2px solid #8c8c8c; border-radius: 16px;
+}
+body.single-sel .generation-node.image.selected .thumb.is-empty { border-color: #d4d4d4; outline: none; box-shadow: 0 8px 24px #0003; }
+.generation-node .generation-add {
+  width: 46px; height: 34px; padding: 4px 12px;
+  background: transparent; border: 2px solid currentColor; border-radius: 7px;
+  color: #858585;
+}
+/* A 24-unit SVG at 18px needs 8/3 units for the same 2px stroke as the frame. */
+.generation-node .generation-add .oi { width: 18px; height: 18px; --oi-stroke: 2.666667; }
+.unified-generator.op-on .generation-tabs { display: none; }
+.unified-generator.op-on .generation-editor { border: 0; background: transparent; padding: 0; }
+.be-body .generation-tabs { flex: 0 0 auto; }
+.be-body .generation-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.be-body .generation-editor .gen-prompt { flex: 1; max-height: none; }
+.text-generator .gen-bar { display: flex; justify-content: space-between; }
+.text-generator .gen-bar > button:first-child { background: transparent; color: var(--text); border: 0; }
+.generation-node.wf .out-empty { min-height: 260px; display: grid; place-items: center; }
+@media (max-width: 480px) {
+  .generation-tabs button[role="tab"] { padding-inline: 8px; font-size: 11px; }
+}
+
+.unified-generator .generation-secondary {
+  flex: 0 0 auto; width: 26px; height: 28px; padding: 4px;
+  background: transparent; border: 0; color: #aaa; border-radius: 6px;
+}
+.unified-generator .generation-secondary > span:not(.gs-ico) { display: none; }
+.unified-generator .generation-secondary .oi { width: 15px; height: 15px; }
+
+.generation-node .thumb-empty .ph-big { opacity: 1; }
+
+.generation-tabs button[role="tab"]:disabled { color: #777; cursor: default; opacity: 1; }
+
+/* Shared geometry for all generation modes. Media fits inside the preview. */
+.generation-node {
+  --generation-preview-radius: 16px;
+  --generation-panel-radius: 20px;
+}
+.generation-node .node-card,
+.generation-node.text.selected .node-card {
+  border: 0; box-shadow: none; background: transparent;
+}
+.generation-node .node-body { padding: 0; }
+.generation-node.image .thumb:not(.op-mode),
+.generation-node.video .video-frame,
+.generation-node.text .node-body > .text-body {
+  box-sizing: border-box;
+  width: 100%; height: 360px; min-height: 360px; max-height: 360px;
+  aspect-ratio: 16 / 9;
+  border: 2px solid #777;
+  border-radius: var(--generation-preview-radius);
+  background: #1e1e1e;
+  box-shadow: none; overflow: hidden;
+}
+.generation-node.text .node-body > .text-body { overflow-y: auto; }
+.generation-node.image.selected .thumb:not(.op-mode),
+body.single-sel .generation-node.image.selected .thumb.is-empty,
+.generation-node.video.selected .video-frame,
+.generation-node.text.selected .node-body > .text-body {
+  border-color: #d4d4d4; box-shadow: none;
+}
+.generation-node.image .thumb:not(.op-mode) > img,
+.generation-node.video .video-frame > video,
+.generation-node.video .video-frame > img {
+  width: 100%; height: 100%; max-height: none; object-fit: contain;
+}
+.generation-node .unified-generator:not(.op-on):not(.in-big) {
+  box-sizing: border-box;
+  width: min(660px, calc(100vw - 32px)); height: auto;
+  border-radius: var(--generation-panel-radius);
+}
+.unified-generator:not(.op-on):not(.in-big) .generation-editor {
+  box-sizing: border-box; height: auto;
+  display: flex; flex-direction: column;
+  border-radius: 16px; overflow: hidden;
+}
+.unified-generator:not(.op-on):not(.in-big) .gen-chips,
+.unified-generator:not(.op-on):not(.in-big) .gen-bar,
+.unified-generator:not(.op-on):not(.in-big) .gen-status-row,
+.unified-generator:not(.op-on):not(.in-big) .video-type-validation { flex: 0 0 auto; }
+.unified-generator:not(.op-on):not(.in-big) .gen-prompt {
+  flex: 0 0 auto; height: auto; min-height: 58px; max-height: 184px;
+  line-height: 21px; padding-block: 8px; overflow-y: auto;
+}
+.unified-generator:not(.op-on):not(.in-big) .gen-refs,
+.unified-generator:not(.op-on):not(.in-big) .video-reference {
+  flex: 0 1 auto; min-height: 0; max-height: 54px; overflow-y: auto;
+}
+.unified-generator .gen-bar { margin-top: auto; }
+.unified-generator .gen-bar .gen-run,
+.unified-generator .gen-bar .gen-send {
+  box-sizing: border-box;
+  flex: 0 0 32px;
+  width: 32px; min-width: 32px; max-width: 32px;
+  height: 32px; min-height: 32px; max-height: 32px;
+  aspect-ratio: 1; padding: 0; border-radius: 50%;
+  display: grid; place-items: center;
+}
+
+.generation-node .node-resize { display: none; }
+
+/* Loaded media keeps its own proportions; only an empty preview is 16:9. */
+.generation-node.image .thumb.has-media-size:not(.op-mode),
+.generation-node.video .video-frame.has-media-size {
+  min-height: 0; max-height: none;
+}
+
+/* Draw the media outline over the pixels, without changing their aspect ratio. */
+.generation-node.image .thumb.has-media-size:not(.op-mode),
+.generation-node.video .video-frame.has-media-size {
+  border: 0;
+  outline: 2px solid #777;
+  outline-offset: -2px;
+}
+.generation-node.image.selected .thumb.has-media-size:not(.op-mode),
+.generation-node.video.selected .video-frame.has-media-size { outline-color: #d4d4d4; }
+
+/* References share the upload row; style icons retain their size in the footer. */
+.unified-generator .gen-chips-main > .gen-refs {
+  margin: 0; flex-wrap: nowrap; align-items: center;
+  max-width: calc(100% - 100px); height: 46px;
+  overflow-x: auto; overflow-y: hidden;
+}
+.unified-generator .gen-chips-main > .gen-refs .gen-ref {
+  box-sizing: border-box; flex: 0 0 40px;
+  width: 40px; height: 46px; border-radius: 8px;
+  border: 1px solid #303030; outline: none;
+}
+
+/* Footer icons share a readable 18px size; the primary arrow is 20px. */
+.unified-generator .gen-bar .gensel .gensel-icon svg,
+.unified-generator .gen-bar .generation-secondary .oi,
+.unified-generator .gen-bar .generation-secondary .gs-ico {
+  width: 18px; height: 18px;
+}
+.unified-generator .gen-bar .generation-secondary {
+  display: grid; place-items: center;
+}
+.unified-generator .gen-bar .gen-run .oi,
+.unified-generator .gen-bar .gen-send .oi {
+  width: 20px; height: 20px;
+}
+
+/* Placeholder length must not change the shared empty editor height. */
+.unified-generator:not(.op-on):not(.in-big) .gen-prompt { position: relative; }
+.unified-generator:not(.op-on):not(.in-big) .gen-prompt.is-empty::before {
+  position: absolute; inset: 8px 2px; overflow: hidden;
+}
+
+/* Keep the empty action, prompt and footer slots aligned in every mode. */
+
+.unified-generator .gen-status-row:not(:has(.gen-status:not(:empty))),
+.unified-generator.generation-empty .video-type-validation { display: none; }
+
+.gen-ref-text { color: #ccc; }
+.gen-ref-text .gen-text-preview {
+  height: 100%; display: grid; place-items: center;
+  padding-bottom: 14px; background: transparent;
+}
+.gen-ref-text .gen-text-preview .oi { width: 15px; height: 15px; }
+
+.unified-generator .gen-chips-main > .gen-refs .gen-ref { background: #252525; }
+.gen-ref-text .gen-ref-tag {
+  left: 0; right: 0; bottom: 5px; padding: 0;
+  background: transparent; color: inherit; text-align: center;
+  font-size: 10px; line-height: 12px;
+}
+
+/* Shared icon and label positions for upload, selection and text cards. */
+.unified-generator:not(.op-on) .gen-chips .gen-upload,
+.unified-generator:not(.op-on) .gen-chips .gen-material {
+  position: relative; flex: 0 0 40px; width: 40px; padding: 0;
+}
+.unified-generator .gen-chips .gen-upload > .oi,
+.unified-generator .gen-chips .gen-material > .oi,
+.unified-generator .gen-ref-text .gen-text-preview > .oi {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+  width: 15px; height: 15px;
+}
+.unified-generator .gen-chips .gen-upload > span,
+.unified-generator .gen-chips .gen-material > span,
+.unified-generator .gen-ref-text .gen-ref-tag {
+  position: absolute; left: 50%; right: auto; bottom: 6px;
+  transform: translateX(-50%); padding: 0;
+  font-size: 10px; line-height: 12px; height: 12px;
+  width: max-content; white-space: nowrap; color: #ccd3de;
+}
+
+.unified-generator .gen-bar .generation-secondary.gen-style {
+  box-sizing: border-box; flex: 0 0 28px;
+  width: 28px; min-width: 28px; max-width: 28px;
+  height: 28px; min-height: 28px; max-height: 28px;
+  aspect-ratio: 1; padding: 5px;
+}
+
+.unified-generator:not(.op-on):not(.in-big) .gen-chips-main > .video-reference {
+  box-sizing: border-box; position: relative; flex: 0 0 40px;
+  width: 40px; min-width: 40px; max-width: 40px;
+  height: 46px; margin: 0; padding: 0;
+  border: 1px solid #303030; border-radius: 8px; background: #252525;
+  overflow: hidden;
+}
+.unified-generator .gen-chips-main > .video-reference > img {
+  width: 100%; height: 100%; border: 0; border-radius: 0; object-fit: cover;
+}
+.unified-generator .video-reference > .gen-ref-x {
+  position: absolute; top: 2px; right: 2px;
+  width: 15px; height: 15px; padding: 0; border-radius: 50%;
+}
+
+.popmenu.material-menu button.material-item,
+.popmenu.material-menu button.material-item:hover,
+.popmenu.material-menu button.material-item:focus-visible {
+  border-radius: 8px;
+}
+
+.reference-hover-preview {
+  position: fixed; z-index: 10000; pointer-events: none;
+  padding: 0; border: 0;
+  background: transparent; box-shadow: none;
+}
+.reference-hover-preview img {
+  display: block; width: auto; height: auto;
+  max-width: min(240px, calc(100vw - 28px));
+  max-height: min(240px, calc(100vh - 28px));
+  border-radius: 6px; object-fit: contain;
+}
+
+.unified-generator .gen-chips .gen-upload,
+.unified-generator .gen-chips .gen-material,
+.unified-generator .gen-chips-main .gen-ref {
+  transition: transform 140ms ease;
+  transform-origin: center;
+}
+.unified-generator .gen-chips .gen-upload:hover,
+.unified-generator .gen-chips .gen-material:hover,
+.unified-generator .gen-chips-main .gen-ref:hover {
+  transform: scale(1.06); z-index: 2;
+}
+.unified-generator .gen-chips-main > .gen-refs {
+  height: 52px; padding: 3px; margin: -3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .unified-generator .gen-chips .gen-upload,
+  .unified-generator .gen-chips .gen-material,
+  .unified-generator .gen-chips-main .gen-ref { transition: none; }
+}
+
+.node.image .thumb.has-media-size { transition: none; }

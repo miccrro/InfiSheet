@@ -400,6 +400,10 @@
     if (nodeEl) {
       nodeEl.style.setProperty('--video-node-ar', String(w / h));
       nodeEl.style.width = `${nodeWidth(n)}px`;
+      const media = frame.querySelector('video, img');
+      const width = media?.videoWidth || media?.naturalWidth;
+      const height = media?.videoHeight || media?.naturalHeight;
+      if (width && height) fitGenerationMedia(n, nodeEl, frame, width, height);
       reindexNodePorts(n.id);
       renderLinks();
     }
@@ -407,9 +411,10 @@
   }
 
   function nodeWidth(n) {
-    if (n && n.type === 'video') {
-      const [w, h] = String(videoDisplayAspect(n)).split(/[:/]/).map(Number);
-      return Math.min(640, Math.round(760 * Math.min(1, (w || 16) / (h || 9))));
+    if (n && ((n.type === 'image' && !n.plain) || n.type === 'video' || n.generationMode === 'text')) {
+      const hasMedia = n.type === 'image' ? n.dataURL : n.type === 'video'
+        && ((n.artifacts || []).some((item) => item.kind === 'video') || n.gen?.reference);
+      return hasMedia && n.w ? n.w : 640;
     }
     if (n && n.w) return n.w;
     if (n && n.type === 'wf') return 360;
@@ -597,6 +602,10 @@
       const absorb = () => {
         n.html = ta.innerHTML;
         n.value = richToText(ta);
+        state.links.filter((link) => link.from === n.id).forEach((link) => {
+          const target = getNode(link.to);
+          if (target?.gen) renderRefs(target);
+        });
         syncEmpty();
         autoGrow();
         scheduleLayout();          // 打字时每帧重排一次连线，别每个字符都全量测一遍
@@ -648,6 +657,11 @@
     } else if (n.type === 'image') {
       const thumb = document.createElement('div');
       thumb.className = 'thumb';
+      if (n.dataURL && n.w > 0 && n.h > 0 && !outpaintOn(n)) {
+        thumb.classList.add('has-media-size');
+        thumb.style.height = `${n.h}px`;
+        thumb.style.aspectRatio = `${n.w} / ${n.h}`;
+      }
       if (n.dataURL) {
         thumb.innerHTML = `<img src="${n.dataURL}" alt="" draggable="false" />`;
         // 阻止浏览器把图片当原生拖拽对象：否则按住图拖出的是 ghost，而不是移动节点
@@ -702,6 +716,7 @@
             // object-fit 没空间可补 —— 横图不上下留边、竖图不左右留边。
             if (im.naturalWidth && im.naturalHeight) {
               thumb.style.setProperty('--ar', (im.naturalWidth / im.naturalHeight).toFixed(4));
+              fitGenerationMedia(n, el, thumb, im.naturalWidth, im.naturalHeight);
             }
           }
           // 遮罩和图片尺寸对不上（这张图被换过内容）就不画预览：拉伸的预览比没有更误导，
@@ -817,7 +832,7 @@
       videoOut.title = '输出视频结果';
       card.appendChild(videoOut);
     } else if (n.type === 'wf') {
-      body.appendChild(buildWfBody(n, linkedInputs));
+      body.appendChild(n.generationMode === 'audio' ? buildOutBody(n) : buildWfBody(n, linkedInputs));
       const wfIn = makeTypedPort(n, 'in', 'any', linkedInputs.size > 0, '拖动可反向接线；点一下打开设置');
       wfIn.onpointerdown = (ev) => startWfInputDrag(ev, n);
       card.appendChild(wfIn);
@@ -855,7 +870,197 @@
       }
       startNodeDrag(ev, moving);
     };
+    if (n.generationMode === 'text') el.appendChild(buildTextGenPanel(n));
+    const panel = el.querySelector('.gen-panel');
+    if (panel) {
+      el.classList.add('generation-node');
+      panel.classList.add('unified-generator');
+      const header = buildGenerationTabs(n);
+      const expand = panel.querySelector('.gen-expand') || makeGenControlButton({
+        className: 'chip icon-only gen-expand', html: icon('expand'), title: '放大编辑面板',
+        onClick: () => openBigEditor(n),
+      });
+      header.appendChild(expand);
+      panel.prepend(header);
+      decorateGenerationNode(n, el, panel);
+    }
     return el;
+  }
+
+  function generationModeOf(n) {
+    return n.generationMode || (n.type === 'video' ? 'video' : 'image');
+  }
+
+  function switchGenerationMode(n, mode) {
+    if (mode === 'audio' || generationModeOf(n) === mode) return;
+    if (n.gen?.busy || n.expandAttempt || n.status === 'running' || n.status === 'queued') {
+      flash('请等待当前生成完成或取消后再切换'); return;
+    }
+    closeBigEditor();
+    closePopMenu();
+    const modes = n.generationModes || {};
+    const saved = serialize().nodes.find((node) => node.id === n.id);
+    delete saved.generationModes;
+    modes[generationModeOf(n)] = saved;
+    const target = modes[mode] || {
+      type: mode,
+      title: { text: '文本', image: '图片', video: '视频' }[mode],
+      gen: { prompt: n.gen?.prompt || '', wf: (mode === 'text' ? state.expansionWorkflow : wfDefaultId(mode === 'image' ? 'txt2img' : mode)) || '' },
+    };
+    const { id, x, y, tag } = n;
+    Object.keys(n).forEach((key) => delete n[key]);
+    Object.assign(n, target, { id, x, y, tag, generationMode: mode, generationModes: modes, status: 'idle' });
+    rerenderNode(id, true);
+    renderLinks(); queueSave(); commit();
+  }
+
+  function buildGenerationTabs(n) {
+    const tabs = document.createElement('div');
+    tabs.className = 'generation-tabs';
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', '生成类型');
+    [['text', '文本生成'], ['image', '图片生成'], ['video', '视频生成'], ['audio', '音频生成']].forEach(([mode, label]) => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.textContent = label; button.className = 'tab';
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', String(generationModeOf(n) === mode));
+      if (mode === 'audio') {
+        button.disabled = true;
+        button.title = '音频生成暂未开放';
+      } else button.onclick = () => switchGenerationMode(n, mode);
+      button.onkeydown = (ev) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) return;
+        ev.preventDefault();
+        const buttons = [...tabs.querySelectorAll('[role="tab"]:not(:disabled)')];
+        const index = ev.key === 'Home' ? 0 : ev.key === 'End' ? buttons.length - 1
+          : (buttons.indexOf(button) + (ev.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length;
+        buttons[index].focus();
+      };
+      tabs.appendChild(button);
+    });
+    return tabs;
+  }
+
+  function fitGenerationMedia(n, el, preview, width, height) {
+    const w = generatedNodeWidth({ w: width, h: height });
+    const h = w * height / width;
+    const changed = n.w !== w || n.h !== h;
+    n.w = w; n.h = h;
+    el.style.width = `${w}px`;
+    preview.classList.add('has-media-size');
+    preview.style.height = `${h}px`;
+    preview.style.aspectRatio = `${width} / ${height}`;
+    if (changed) queueSave();
+    scheduleLayout();
+  }
+
+  function decorateGenerationNode(n, el, panel) {
+    el.style.width = `${nodeWidth(n)}px`;
+    const preview = el.querySelector('.thumb:not(.op-mode), .video-frame, .node-body > .text-body');
+    if (preview) {
+      const media = preview.querySelector('video, img');
+      const width = media?.videoWidth || media?.naturalWidth;
+      const height = media?.videoHeight || media?.naturalHeight;
+      if (width && height && !outpaintOn(n)) fitGenerationMedia(n, el, preview, width, height);
+      else if (n.type === 'image' && n.dataURL && n.w > 0 && n.h > 0 && !outpaintOn(n)) {
+        preview.classList.add('has-media-size');
+        preview.style.height = `${n.h}px`;
+        preview.style.aspectRatio = `${n.w} / ${n.h}`;
+      } else preview.style.height = '360px';
+    }
+    const surface = document.createElement('div');
+    surface.className = 'generation-editor';
+    [...panel.children].filter((child) => !child.classList.contains('generation-tabs'))
+      .forEach((child) => surface.appendChild(child));
+    panel.appendChild(surface);
+    const syncEmpty = () => panel.classList.toggle('generation-empty',
+      !n.gen?.prompt?.trim() && !n.gen?.busy && !n.gen?.status && !n.statusText);
+    syncEmpty();
+    panel.addEventListener('input', syncEmpty);
+    const empty = el.querySelector('.thumb.is-empty');
+    if (empty) {
+      const placeholder = empty.querySelector('.ph-big');
+      if (placeholder) {
+        placeholder.innerHTML = '';
+        const add = makeGenControlButton({ className: 'generation-add chip', html: icon('plus'),
+          title: '上传图片', onClick: (ev) => { ev.stopPropagation(); pickImage(n); } });
+        placeholder.appendChild(add);
+      }
+      if (n.title === '图片') el.querySelector('.n-name').textContent = '空白节点';
+    }
+    const materialButton = panel.querySelector('.gen-material')
+      || panel.querySelector('.gen-chips-main .chip:nth-child(2)');
+    if (materialButton) {
+      materialButton.classList.add('gen-material');
+      const label = materialButton.querySelector('span');
+      if (label) label.textContent = '选择';
+    }
+    const bar = panel.querySelector('.gen-bar');
+    if (bar && !outpaintOn(n)) {
+      panel.querySelectorAll('.gen-chips-main > .chip:not(.gen-upload):not(.gen-material)').forEach((button) => {
+        button.classList.add('generation-secondary');
+        button.setAttribute('aria-label', button.title || button.textContent);
+        bar.insertBefore(button, bar.querySelector('.gen-run, .gen-send'));
+      });
+    }    const actions = panel.querySelector('.gen-chips-main');
+    const refs = panel.querySelector('.gen-refs');
+    if (actions && refs && !outpaintOn(n)) actions.appendChild(refs);
+    const videoReference = panel.querySelector('.video-reference');
+    if (actions && videoReference) actions.appendChild(videoReference);
+
+  }
+
+  function buildTextGenPanel(n) {
+    const g = n.gen || (n.gen = { prompt: '' });
+    const panel = document.createElement('div');
+    panel.className = 'gen-panel text-generator';
+    panel.dataset.panelFor = n.id; panel.dataset.side = 'bottom';
+    panel.onpointerdown = (ev) => ev.stopPropagation();
+    const input = document.createElement('div');
+    input.className = 'gen-prompt'; input.contentEditable = 'true';
+    input.setAttribute('role', 'textbox'); input.setAttribute('aria-label', '文本生成要求');
+    input.setAttribute('aria-multiline', 'true'); input.dataset.ph = '描述你想要生成的文本';
+    input.textContent = g.prompt || ''; input.classList.toggle('is-empty', !g.prompt);
+    input.oninput = () => {
+      g.prompt = input.innerText; input.classList.toggle('is-empty', !g.prompt); queueSave();
+    };
+    const chips = document.createElement('div');
+    chips.className = 'gen-chips';
+    const actions = document.createElement('div');
+    actions.className = 'gen-chips-main';
+    const picker = document.createElement('input');
+    picker.type = 'file'; picker.accept = '.txt,.md,.markdown,text/plain,text/markdown';
+    picker.className = 'text-file-picker'; picker.hidden = true;
+    picker.onchange = async () => {
+      const file = picker.files?.[0];
+      if (!file) return;
+      try {
+        if (!/\.(txt|md|markdown)$/i.test(file.name)) throw new Error('请选择 TXT 或 Markdown 文件');
+        const text = await file.text();
+        if (getNode(n.id) !== n || n.gen !== g) return;
+        input.textContent = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        commit(); flash(`已加载「${file.name}」`);
+      } catch (error) { flash(`文本加载失败：${error.message}`); }
+      finally { picker.value = ''; }
+    };
+    const upload = makeGenControlButton({ className: 'chip gen-upload',
+      html: `${icon('plus')}<span>上传</span>`, title: '上传文本文件（TXT / Markdown）',
+      onClick: () => picker.click() });
+    actions.appendChild(upload); chips.append(actions, picker);
+    const bar = buildGenControlRow('gen-bar');
+    const workflow = makeGenControlButton({ text: modelNameOf(state.expansionWorkflow) || '选择文本扩写工作流',
+      title: '配置文本扩写工作流', onClick: () => openSettingsSheet('wf') });
+    const send = makeGenControlButton({ className: 'gen-send chip', title: '生成文本', html: icon('arrowUp'),
+      onClick: () => {
+        if (!g.prompt?.trim()) { flash('先输入文本生成要求'); return; }
+        n.value = g.prompt; n.html = textToHtml(n.value);
+        expandTextNode(n);
+      } });
+    bar.append(workflow, send); panel.appendChild(chips);
+    buildRefsStrip(n, panel);
+    panel.append(input, bar);
+    return panel;
   }
 
 
@@ -1885,6 +2090,7 @@
     const push = (node, via) => {
       if (!node || node.type !== 'image' || node.id === n.id || seen.has(node.id)) return;
       if (!node.dataURL) return;
+      if (via === 'text' && n.gen?.ignoredTextRefs?.includes(node.id)) return;
       seen.add(node.id);
       out.push({ node, via });
     };
@@ -1952,15 +2158,81 @@
 
   const REF_VIA_LABEL = { link: '连线', text: '经文本节点', at: '@ 引用' };
 
+  let referencePreview = null;
+
+  function hideReferencePreview() {
+    if (!referencePreview) return;
+    referencePreview.element.remove();
+    referencePreview = null;
+  }
+
+  function showReferencePreview(card) {
+    const source = card.querySelector('img');
+    if (!source) return;
+    hideReferencePreview();
+    const element = document.createElement('div');
+    element.className = 'reference-hover-preview';
+    element.setAttribute('role', 'tooltip');
+    const image = document.createElement('img');
+    image.alt = source.alt || '素材预览';
+    const position = () => {
+      if (!card.isConnected || referencePreview?.element !== element) return;
+      const anchor = card.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      element.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, anchor.left + anchor.width / 2 - box.width / 2))}px`;
+      element.style.top = `${anchor.top >= box.height + 16 ? anchor.top - box.height - 8
+        : Math.max(8, Math.min(innerHeight - box.height - 8, anchor.bottom + 8))}px`;
+    };
+    image.onload = position;
+    image.onerror = () => { if (referencePreview?.element === element) hideReferencePreview(); };
+    element.appendChild(image); document.body.appendChild(element);
+    referencePreview = { card, element };
+    image.src = source.currentSrc || source.src;
+    position();
+  }
+
+  document.addEventListener('pointerover', (ev) => {
+    const card = ev.target.closest?.('.gen-ref');
+    if (card && !card.contains(ev.relatedTarget)) showReferencePreview(card);
+  });
+  document.addEventListener('pointerout', (ev) => {
+    if (referencePreview && !referencePreview.card.contains(ev.relatedTarget)) hideReferencePreview();
+  });
+  document.addEventListener('scroll', hideReferencePreview, true);
+  document.addEventListener('pointerdown', hideReferencePreview, true);
+  document.addEventListener('wheel', hideReferencePreview, { passive: true });
+  window.addEventListener('resize', hideReferencePreview);
+
   function renderRefs(n) {
+    hideReferencePreview();
     const wrap = nodesEl.querySelector(`[data-refs-for="${CSS.escape(n.id)}"]`);
     if (!wrap) return;
     const refs = n.type === 'video' ? videoRefsInPrompt(n) : refsOf(n);
+    const texts = state.links.filter((link) => link.to === n.id && link.toKey === 'in')
+      .map((link) => ({ link, node: getNode(link.from) }))
+      .filter(({ node }) => node?.type === 'text');
     // 套了风格也在这排里占一格：风格和参考图都是「这次真正会送进去的东西」，
     // 图能看见、风格只是一颗写着名字的按钮，心里没底。缩略图 + ✕ 跟参考图一个手感。
     const styleRef = (n.gen && n.gen.style && n.gen.style.cn) ? n.gen.style : null;
-    wrap.classList.toggle('hidden', refs.length === 0 && !styleRef);
+    wrap.classList.toggle('hidden', refs.length === 0 && texts.length === 0 && !styleRef);
     wrap.innerHTML = '';
+    texts.forEach(({ link, node }) => {
+      const item = document.createElement('div');
+      item.className = 'gen-ref gen-ref-text';
+      item.dataset.sourceId = node.id;
+      item.title = `${node.title || '文本'}\n${node.value || '空白文本'}`;
+      const preview = document.createElement('div');
+      preview.className = 'gen-text-preview';
+      preview.innerHTML = icon('text');
+      preview.setAttribute('aria-label', '文本');
+      const label = document.createElement('span');
+      label.className = 'gen-ref-tag'; label.textContent = '文本';
+      const remove = document.createElement('button');
+      remove.className = 'gen-ref-x'; remove.type = 'button';
+      remove.title = '断开这个文本节点'; remove.textContent = '✕';
+      remove.onclick = (ev) => { ev.stopPropagation(); removeLinkById(link.id); };
+      item.append(preview, label, remove); wrap.appendChild(item);
+    });
     // 工作流能吃几张就亮几格：靠后那几张压暗 = 「它不会生效」
     const cap = refCapOf(n);
     refs.forEach((r, i) => {
@@ -1996,7 +2268,10 @@
           queueSave(); renderRefs(n);
           return;
         }
-        flash('这张图挂在左侧文本节点上，要断开文本节点那根线才能取消');
+        n.gen.ignoredTextRefs = [...new Set([...(n.gen.ignoredTextRefs || []), r.node.id])];
+        renderRefs(n);
+        if (n.type === 'video') refreshVideoPreview(n);
+        queueSave(); commit();
       };
       wrap.appendChild(item);
     });
@@ -2396,7 +2671,7 @@
     if (n.type === 'video') refreshVideoPreview(n);
   }
 
-  function openCanvasMaterialMenu(anchor, n) {
+  function openCanvasMaterialMenu(anchor, n, onSelect) {
     if (popAnchor === anchor) { closePopMenu(); return; }
     closePopMenu();
     const candidates = state.nodes.filter((x) => x.type === 'image' && x.id !== n.id && x.dataURL);
@@ -2418,10 +2693,11 @@
     candidates.forEach((src) => {
       const item = document.createElement('button');
       item.type = 'button';
-      item.className = 'material-item';
+      item.className = 'material-item pm';
       item.innerHTML = `<img src="${esc(src.dataURL)}" alt="" draggable="false" /><span>${esc(label(src))}</span>`;
       item.onclick = () => {
         closePopMenu();
+        if (onSelect) { onSelect(src); return; }
         n.dataURL = src.dataURL;
         n.uploaded = null;
         rerenderNode(n.id);
@@ -2862,18 +3138,16 @@
     return `${STYLE_BASE}thumbs/${ref.cat}-${String(Number(ref.i) + 1).padStart(3, '0')}.jpg`;
   }
 
-  // 「风格」这颗按钮：没套用是调色盘 + 文字，套用后直接换成那张风格的缩略图。
-  // 光看名字（尤其「动漫风格」「动漫风格 2」这种）分不出画风，缩略图一眼就认得。
+  // 底栏始终显示调色盘图标，风格缩略图只出现在上传操作区。
   function paintStyleChip(btn, ref) {
     if (!btn) return;
     const on = !!(ref && ref.cn);
-    const thumb = on ? styleThumbByRef(ref) : '';
     const ico = btn.querySelector('.gs-ico');
     const name = btn.querySelector('.gs-name');
     if (name) name.textContent = on ? ref.cn : '风格';
-    if (ico) ico.innerHTML = thumb ? `<img src="${esc(thumb)}" alt="" draggable="false" />` : icon('palette');
+    if (ico) ico.innerHTML = icon('palette');
     btn.classList.toggle('on', on);
-    btn.classList.toggle('has-thumb', !!thumb);
+    btn.classList.remove('has-thumb');
     btn.title = on ? `已套用风格：${ref.cn}（点一下换掉）`
       : '给这次生成套一个风格：397 个预设（动漫 / 摄影 / 绘画 …）';
   }
@@ -3474,7 +3748,7 @@
         commit();
       },
       '未选择工作流', null,
-      (v, hit) => wfIconHTML(hit ? hit[3] : '', 16));
+      (v, hit) => wfIconHTML(hit ? hit[3] : '', 18));
     wfBox.classList.add('wfsel', 'gen-control');
     wfBox.classList.toggle('is-empty', !g.wf);
     bar.appendChild(wfBox);   // 工作流放在最左，后面接画幅 / 尺寸 / 张数（同一行）
@@ -3507,7 +3781,7 @@
       // 还挂 g.aspect 的话会出现「写着 1344×1200、旁边却是个 1:1 的方疙瘩」。
       // 智能档同理：尺寸来自原图，方块也该按实际像素画。
       const [w, h] = ratioGlyph(
-        g.size === 'custom' || g.aspectAuto ? `${d.width}:${d.height}` : g.aspect, 12, 12);
+        g.size === 'custom' || g.aspectAuto ? `${d.width}:${d.height}` : g.aspect, 16, 16);
       optGlyph.style.width = `${w}px`;
       optGlyph.style.height = `${h}px`;
       // 自定义 / 智能时直接报像素：这时候「1K/2K/4K」已经说明不了什么了
@@ -4099,7 +4373,7 @@
     } else {
       const ph = document.createElement('div');
       ph.className = 'out-empty';
-      ph.textContent = n.linked ? '等待生成…' : '把工作流节点右侧的圆点连到这里';
+      ph.textContent = n.generationMode === 'audio' ? '输入提示词后生成音频' : n.linked ? '等待生成…' : '把工作流节点右侧的圆点连到这里';
       wrap.appendChild(ph);
     }
     return wrap;
@@ -4463,7 +4737,7 @@
     };
 
     const referenceRow = document.createElement('div');
-    referenceRow.className = 'video-reference hidden';
+    referenceRow.className = 'video-reference gen-ref hidden';
     const syncReference = () => {
       referenceRow.innerHTML = '';
       referenceRow.classList.toggle('hidden', !g.reference);
@@ -4471,7 +4745,8 @@
       const image = document.createElement('img');
       image.src = g.reference; image.alt = '视频首帧参考图';
       const remove = document.createElement('button');
-      remove.type = 'button'; remove.textContent = '移除';
+      remove.type = 'button'; remove.className = 'gen-ref-x';
+      remove.textContent = '✕'; remove.title = '取消这张参考图';
       remove.onclick = (ev) => {
         ev.stopPropagation(); g.reference = ''; syncReference(); refreshVideoPreview(n); queueSave(); commit();
       };
@@ -4492,13 +4767,9 @@
     }, '上传视频首帧参考图');
     upload.classList.add('gen-upload');
     addChip('画布素材', icon('material'), (button) => {
-      if (popAnchor === button) { closePopMenu(); return; }
-      const candidates = state.nodes.filter((node) => node.type === 'image' && node.dataURL);
-      const items = candidates.map((node) => [node.title || '图片', () => {
+      openCanvasMaterialMenu(button, n, (node) => {
         g.reference = node.dataURL; syncReference(); refreshVideoPreview(n); queueSave(); commit();
-      }, '', `<span class="pm-thumb"><img src="${esc(node.dataURL)}" alt=""></span>`]);
-      if (!items.length) items.push(['画布上还没有图片', () => {}, 'disabled']);
-      openPopMenu(button, items, '选择视频首帧');
+      });
     }, '从画布选择视频首帧');
     addChip('清空', icon('clear'), () => {
       g.prompt = '';
@@ -4637,7 +4908,7 @@
     const wfLabel = wfButton.querySelector('span:nth-child(2)');
     const syncWorkflow = () => {
       const selected = wfOptions().find((option) => option.id === g.wf && (option.kinds || []).includes('video'));
-      wfIconEl.innerHTML = wfIconHTML(selected ? selected.icon : '', 16);
+      wfIconEl.innerHTML = wfIconHTML(selected ? selected.icon : '', 18);
       wfLabel.textContent = selected ? selected.label : '选择视频工作流';
       wfBox.classList.toggle('is-empty', !selected);
       wfButton.title = selected ? selected.label : '选择视频工作流';
@@ -6679,15 +6950,6 @@
         openPopMenu(cat, items, '换分类');
       };
 
-      // 「加到画布」：以前这一步在资产库弹窗里，现在就在这份列表上——
-      // 挑和管是同一个对象的两个动作，没必要分成两个面板
-      const use = document.createElement('button');
-      use.type = 'button';
-      use.className = 'wf-use';
-      use.textContent = '加到画布';
-      use.title = '把这份工作流变成一个节点放到画布上';
-      use.onclick = () => useWfItem(o);
-
       // 「默认」：按这一行显示的分组各一份。
       // 存服务端而不是 localStorage：换浏览器、MCP 跑图都读同一份。
       const star = document.createElement('button');
@@ -6744,7 +7006,7 @@
       del.title = '删除这个工作流';
       del.onclick = () => deleteWfItem(o);
 
-      row.append(pick, ico, name, cat, use, star, chk, share, del);
+      row.append(pick, ico, name, cat, star, chk, share, del);
       listEl.appendChild(row);
     });
 
@@ -9093,7 +9355,7 @@
   function refreshRefsFor(id) {
     const n = getNode(id);
     if (!n) return;
-    if (n.type === 'image' && n.gen) renderRefs(n);
+    if ((n.type === 'image' || n.generationMode === 'text') && n.gen) renderRefs(n);
     if (n.type === 'video' && n.gen) {
       renderRefs(n);
       refreshVideoPreview(n);
@@ -9162,6 +9424,7 @@
   }
 
   function rerenderNode(id, force) {
+    hideReferencePreview();
     const n = getNode(id);
     const el = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
     if (!n || !el) return;
@@ -9181,6 +9444,7 @@
 
   function removeNode(id) {
     const gone = getNode(id);
+    const targets = state.links.filter((link) => link.from === id).map((link) => link.to);
     if (gone && gone.timer) clearInterval(gone.timer);   // 先停轮询再移除，否则定时器会一直查
     if (slotSheetNode === id) closeSlotSheet();
     state.selected.delete(id);
@@ -9192,6 +9456,7 @@
     const el = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
     if (el) el.remove();
     dropNodePorts(id);
+    targets.forEach(refreshRefsFor);
     // 删的是最后一个节点时要把起始页放回来。removeNode 走的是增量删 DOM（不 renderAll），
     // 以前没人管这里 —— 删光节点后画布一片空白，得刷新才看得到那排能力入口。
     updateCanvasEmpty();
@@ -9202,6 +9467,12 @@
   function addTextNode(x, y, value = '') {
     const n = { id: uid('t'), type: 'text', title: '文本', x, y, value };
     state.nodes.push(n); renderAll(); queueSave(); commit(); return n;
+  }
+
+  function addBlankNode(x, y) {
+    const n = addImageNode(Math.round(x), Math.round(y), { title: '空白节点' });
+    selectOnly(n.id);
+    return n;
   }
 
   function addImageNode(x, y, extra = {}, raw = false) {
@@ -9344,25 +9615,10 @@
     });
   }
 
-  async function addWorkflowNode(graph, title, raw = false) {
-    const res = await postJson('/api/analyze', { graph });
-    if (!res.ok) { flash(res.error || '工作流分析失败'); return null; }
-    const c = centerOfView();
-    const n = {
-      id: uid('w'), type: 'wf', title: title || `工作流 ${state.seq}`, x: c.x - 180, y: c.y - 120,
-      // 界面格式导入时服务端已经把 nodes/links 转成 API 图了，存的必须是那一份：
-      // 存原始 UI 数据既跑不了（ComfyUI 只认 class_type），还会把导出者的
-      // widgets_values（他上次填的提示词、图片名、种子）整份写进存档。
-      graph: res.graph || graph,
-      slots: res.slots, outputs: res.outputs, values: {},
-      // 动态图片组容量（Qwen 编辑流 images.image_1..16）：工作流只连了 image_1 时，
-      // 光按插槽数算就是「只吃 1 张」。多图连接靠它，见 wfGrowSlot。
-      autogrow: res.autogrow || [],
-      nodeCount: res.node_count, unknownTypes: res.unknown_types || [],
-      status: 'idle', statusText: `共 ${res.node_count} 个节点`, artifacts: [],
-    };
-    (res.slots || []).forEach((s) => { n.values[s.key] = s.value; });
-    state.nodes.push(n); renderAll(); queueSave(); if (!raw) commit(); return n;
+  // 兼容旧调用入口；工作流只通过生成面板选择，不再创建独立节点。
+  async function addWorkflowNode() {
+    flash('请在生成面板选择工作流；导入请使用设置中的工作流库');
+    return null;
   }
 
   // 从 API 图/文件导入工作流：直接 API map、{prompt:{...}}、或包一层的 {graph:{...}} 都认
@@ -9373,47 +9629,6 @@
     if (isApi(data.prompt)) return data.prompt;
     if (isApi(data.graph)) return data.graph;
     return null;
-  }
-
-  async function addWorkflowAt(graph, title, x, y, originalWorkflow = '') {
-    const n = await addWorkflowNode(graph, title || '工作流', true);
-    if (!n) return null;
-    n.x = Math.round(x);
-    n.y = Math.round(y);
-    if (originalWorkflow) n.originalWorkflow = originalWorkflow;
-    renderAll(); queueSave(); commit();
-    return n;
-  }
-
-  async function addWorkflowFromFile(file, x, y) {
-    let data;
-    const original = await file.text();
-    try { data = JSON.parse(original); } catch { flash('不是有效的 JSON 文件'); return null; }
-    let graph = extractApiGraph(data);
-    if (!graph && !(data && Array.isArray(data.nodes))) {
-      flash('没有识别到工作流（需要 API 图，或 ComfyUI 界面格式的 nodes）');
-      return null;
-    }
-    const name = (file.name || '工作流').replace(/\.json$/i, '');
-    // 先体检再落地：这一步顺带把界面格式转成 API 图，取消就整个放弃。
-    // 放在 analyze 之前，节点的 values 才会是清干净之后的那份（否则面板上还显示着旧图名）。
-    const g = await guardResidue(graph || data);
-    if (!g) { flash('已取消导入'); return null; }
-    const n = await addWorkflowAt(g, name, x, y, original);
-    if (n) flash('已导入工作流：' + name);
-    return n;
-  }
-
-  function importWorkflowFile() {
-    const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = '.json,application/json';
-    inp.onchange = async () => {
-      const f = inp.files && inp.files[0];
-      if (!f) return;
-      const c = centerOfView();
-      await addWorkflowFromFile(f, c.x - 180, c.y - 120);
-    };
-    inp.click();
   }
 
   function uploadImageName(n, projectId, bootAt, mime) {
@@ -10061,10 +10276,11 @@
   // inherit 是这一轮真正用的那套参数：写进新节点的 gen 里，图片详情（nodeImageInfo）与
   // 资产库详情（assetImageInfo）都读 gen，于是「这张是用什么词出的」当场能查到；
   // 点标题上的「生成」打开面板时也是这套参数，不用重新敲一遍。
-  // 1K / 2K / 4K 约为 360 / 400 / 440px；自定义尺寸也平滑变化，避免大图占满画布。
+  // 原图和生成结果共用相同比例限制，小图不放大。
   function generatedNodeWidth(size) {
-    const long = Math.max(Number(size && size.w) || 0, Number(size && size.h) || 0);
-    return clamp(Math.round(360 + 40 * Math.log2(Math.max(long, 1) / 1024)), 320, 440);
+    const w = Number(size?.w), h = Number(size?.h);
+    if (!(w > 0 && h > 0)) return 640;
+    return w * Math.min(1, 640 / w, 760 / h);
   }
 
   function spawnResultNodes(src, items, inherit, sizes) {
@@ -10200,14 +10416,13 @@
   // 把一张本地图填进**已有**节点。双击空节点选图、把图拖到空节点上，都走这一条，
   // 别再各写一份（面板上的「上传」原来就有一份几乎一样的）。
   async function fillImageNode(n, file) {
-    n.filename = file.name;
-    n.uploaded = null;
+    const dataURL = await readDataURL(file);
+    const image = await loadImageEl(dataURL);
+    n.filename = file.name; n.uploaded = null;
     if (n.gen) { n.gen.gallery = []; n.gen.idx = 0; n.gen.status = ''; }
-    n.dataURL = await new Promise((res) => {
-      const fr = new FileReader();
-      fr.onload = () => res(fr.result);
-      fr.readAsDataURL(file);
-    });
+    n.dataURL = dataURL;
+    n.w = generatedNodeWidth({ w: image.naturalWidth, h: image.naturalHeight });
+    n.h = n.w * image.naturalHeight / image.naturalWidth;
     rerenderNode(n.id);
     try { await ensureUploaded(n); } catch (err) { flash(err.message); }
   }
@@ -10694,6 +10909,7 @@
         const ob = n.gen && n.gen.outpaint && n.gen.opBackup ? n.gen.opBackup : null;
         return {
         id: n.id, type: n.type, title: n.title, x: n.x, y: n.y, w: n.w, h: n.h,
+        generationMode: n.generationMode, generationModes: n.generationModes, tag: n.tag,
         value: n.value, dataURL: n.dataURL, uploaded: n.uploaded, filename: n.filename,
         inferSource: n.type === 'text' ? n.inferSource : undefined,
         // 文本节点：富文本 HTML + 底色。value 仍然存一份纯文本，老版本读档也不会空
@@ -10712,7 +10928,7 @@
         gen: n.gen ? {
           prompt: n.gen.prompt, wf: n.gen.wf,
           // 视频生成参数与提示词一起随画布保存
-          resolution: n.gen.resolution, duration: n.gen.duration,
+          resolution: n.gen.resolution, duration: n.gen.duration, videoType: n.gen.videoType,
           reference: n.gen.reference || '',
           videoStyle: n.type === 'video' ? (n.gen.videoStyle || null) : undefined,
           // 遮罩换走之前是哪一份：不存的话刷新后清掉遮罩就卡在「局部重绘」上，
@@ -10733,6 +10949,7 @@
           runs: n.gen.runs || [],
           // 种子：seedMode=random 时每次生成换一个，fixed 时钉住（复现某一张靠它）
           seedMode: n.gen.seedMode || 'random', seed: n.gen.seed == null ? null : n.gen.seed,
+          ignoredTextRefs: n.gen.ignoredTextRefs || [],
           extras: n.gen.extras || [],   // @ 引用来的图（只存节点 id，图本身还是走 /api/view）
           // 风格只存指针 {cat,i,cn}，不存那句四百字的英文模板：模板在 static/styles/ 里，
           // 存副本的话改了风格库，老画布还按旧句子出图，对不上号
@@ -11156,18 +11373,10 @@
   // 没有产物的记录也要在：它们照样能导入工作流，所以给个占位块，点了直接导入。
   function openHistory(e, imgs) {
     const meta = historyMeta(e);
-    // 历史记录里那份 API 图是「上一次真跑」的现场：图名、提示词、种子全在。
-    // 这正是 App 推荐的导入方式，所以这里最该体检——不清一遍，下次生成还带着上一张图。
-    const importIt = async () => {
-      const g = await guardResidue(e.graph);
-      if (!g) { flash('已取消导入'); return; }
-      useGraph(g, `历史 ${e.prompt_id.slice(0, 8)}`);
-    };
-    if (!imgs.length) { importIt(); return; }        // 没图可看，直接导入
+    if (!imgs.length) { flash('这条记录没有可预览的媒体'); return; }
     openLightbox(artifactURL(imgs[0]), imgs.map((a) => ({ url: artifactURL(a) })), 0, {
       prompt: meta.prompt,
       rows: meta.rows,
-      actions: [{ label: '用这个工作流', fn: importIt }],
     });
   }
 
@@ -11226,22 +11435,6 @@
     pane.appendChild(grid);
   }
 
-  // 从工作流列表里挑一个用：设置面板里那一行的「加到画布」走这里
-  async function useWfItem(o) {
-    const graph = await loadGraphById(o.id);
-    if (!graph) { flash('读不到这份工作流'); return; }
-    await useGraph(graph, o.label);
-  }
-
-  async function useGraph(graph, title) {
-    if (!graph) { flash('该记录没有 API 图'); return; }
-    closeSettingsSheet();
-    // 设置面板可以从首页打开（挑一个不用先进画布），但挑完是要往画布上落节点的
-    showCanvas();
-    const n = await addWorkflowNode(graph, title);
-    if (n) flash(`已添加工作流节点：${title}`);
-  }
-
   /* ---------------- 事件绑定 ---------------- */
   // 顶栏与底部工具条共用一套动作；原来只给 #bar 绑了监听，
   // 顶栏的「首页 / 工作流 / 故事板」三个按钮点了没反应。
@@ -11276,7 +11469,6 @@
         ['教程与说明…', () => document.getElementById('helpSheet').classList.toggle('hidden')],
         ['导出画布 JSON', () => exportCanvas()],
         ['导入画布 JSON', () => importCanvas()],
-        ['导入工作流 JSON…', () => importWorkflowFile()],
         ['历史画布…', () => openCanvasHistory()],
         ['工具条位置…', () => { closePopMenu(); openDockMenu(btn); }],
         ['清空画布节点', () => clearCanvas(), 'danger'],
@@ -11587,15 +11779,9 @@
     const groups = [
       ['新建节点', [
         ['text', '文本', () => addTextNode(p.x - 140, p.y - 60)],
-        ['image', '图片', () => addImageNode(p.x - 125, p.y - 60)],
-        ['video', '视频', () => addVideoNode(p.x - 320, p.y - 60)],
-        // 「加载图片…」和「图片」是两件事：前者选完就带着图，后者是空白节点等拖文件进来。
+        ['image', '空白节点', () => addBlankNode(p.x - 320, p.y - 60)],
+        // 加载已有图片与新建空白生成节点分开。
         ['upload', '加载图片…', () => pickImageFiles(p.x - 125, p.y - 60)],
-        ['out', '图片输出', () => addOutNode(p.x - 150, p.y - 60)],
-      ]],
-      ['工作流', [
-        ['wf', '打开工作流…', () => openSettingsSheet('wf')],
-        ['book', '从 JSON 导入…', () => importWorkflowFile()],
       ]],
     ];
     addMenu.innerHTML = '';
@@ -11669,18 +11855,44 @@
 
   // ---- 拖文件进画布 → 图片节点（自动上传进 ComfyUI input/）----
   function readDataURL(file) {
-    return new Promise((res) => {
+    return new Promise((res, reject) => {
       const fr = new FileReader();
       fr.onload = () => res(fr.result);
+      fr.onerror = () => reject(new Error(`读取文件失败：${file.name}`));
       fr.readAsDataURL(file);
     });
   }
 
+  async function addVideoFromFile(file, x, y, target = null) {
+    const data = await readDataURL(file);
+    const result = await assetLibPost({ op: 'import', items: [{
+      key: `upload:${uid('video')}`, filename: file.name, data,
+    }] });
+    const saved = result?.saved?.[0];
+    if (!saved?.rel) throw new Error(result?.failed?.[0] || '视频保存失败');
+    const artifact = { kind: 'video', filename: saved.name,
+      url: `/api/assets/file?path=${encodeURIComponent(saved.rel)}` };
+    let n = target;
+    if (n) {
+      if (n.type !== 'video') switchGenerationMode(n, 'video');
+      n.artifacts = [artifact]; n.title = file.name; n.filename = file.name;
+      n.statusText = ''; delete n.videoAspect;
+      rerenderNode(n.id, true);
+    } else {
+      n = addVideoNode(Math.round(x), Math.round(y), {
+        title: file.name, filename: file.name, artifacts: [artifact],
+      });
+    }
+    selectOnly(n.id); queueSave(); commit();
+    return n;
+  }
+
   async function addImageFromFile(file, x, y, opts = {}) {
-    const n = addImageNode(x, y, { title: '图片', ...opts }, true);
-    n.filename = file.name;
-    n.dataURL = await readDataURL(file);
-    rerenderNode(n.id);
+    const dataURL = await readDataURL(file);
+    const image = await loadImageEl(dataURL);
+    const w = generatedNodeWidth({ w: image.naturalWidth, h: image.naturalHeight });
+    const n = addImageNode(x, y, { title: '图片', ...opts, dataURL, filename: file.name,
+      w, h: w * image.naturalHeight / image.naturalWidth }, true);
     try { await ensureUploaded(n); } catch (err) { flash(err.message); }
     commit();
     return n;
@@ -11859,8 +12071,9 @@
     }
     const files = [...(ev.dataTransfer?.files || [])];
     const images = files.filter((f) => f.type.startsWith('image/'));
+    const videos = files.filter((f) => /\.(mp4|webm|mov|mkv)$/i.test(f.name));
     const jsons = files.filter((f) => /\.json$/i.test(f.name) || f.type === 'application/json');
-    if (!images.length && !jsons.length) { flash('拖入图片，或 API 格式的 .json 工作流'); return; }
+    if (!images.length && !videos.length && !jsons.length) { flash('拖入图片、视频（MP4 / WebM / MOV / MKV），或 .json 工作流'); return; }
     const p = screenToWorld(ev.clientX, ev.clientY);
     // 拖到空图片节点上：直接填进那个节点。用户的动作是「把这张图给它」，
     // 在它旁边再造一个节点等于把他刚摆好的位置又占一块。
@@ -11874,10 +12087,19 @@
         flash(`已放入「${f.name}」`);
       }
     }
+    if (videos.length) {
+      const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.node');
+      const dst = over && getNode(over.dataset.id);
+      const empty = dst && ((dst.type === 'image' && !dst.dataURL) || (dst.type === 'video' && !(dst.artifacts || []).length));
+      if (empty && !dst.gen?.busy && !['running', 'queued'].includes(dst.status)) {
+        const file = videos.shift();
+        try { await addVideoFromFile(file, p.x, p.y, dst); flash(`已放入「${file.name}」`); }
+        catch (error) { flash(`视频加载失败：${error.message}`); }
+      }
+    }
     let i = 0;
     for (const f of jsons) {
-      await addWorkflowFromFile(f, p.x + i * 40, p.y + i * 40);
-      i += 1;
+      flash(`「${f.name}」请在设置 → 工作流库中导入，再由生成面板选择`);
     }
     for (const f of images) {
       // 和「加载图片…」同一个口径：拖进来的图就是一张图，节点下面不拖生成面板
@@ -11885,6 +12107,10 @@
       // 「我拖进来的怎么没有面板 / 选菜单的怎么有」这种事迟早会被问一次。
       await addImageFromFile(f, p.x + i * 30, p.y + i * 30, { plain: true });
       i += 1;
+    }
+    for (const file of videos) {
+      try { await addVideoFromFile(file, p.x + i * 30, p.y + i * 30); i += 1; }
+      catch (error) { flash(`视频加载失败：${error.message}`); }
     }
     if (images.length) flash('已加入 ' + images.length + ' 张图片');
   });
@@ -12667,14 +12893,8 @@
     const src = getNode(fromId);
     if (!src) return;
     const items = [];
-    if (src.type === 'text' || src.type === 'image') {
-      items.push(['工作流（先选一份）', () => createLinkedNode(fromId, 'wf', clientX, clientY)]);
-    }
-    if (src.type === 'wf') {
-      items.push(['图片输出', () => createLinkedNode(fromId, 'out', clientX, clientY)]);
-    }
     items.push(['文本节点', () => createLinkedNode(fromId, 'text', clientX, clientY)]);
-    items.push(['图片节点', () => createLinkedNode(fromId, 'image', clientX, clientY)]);
+    items.push(['空白节点', () => createLinkedNode(fromId, 'image', clientX, clientY)]);
     openPopMenu({ x: clientX, y: clientY }, items, '接一个节点');
   }
 
@@ -12691,13 +12911,8 @@
       return;
     }
     if (kind === 'image') {
-      const n = addImageNode(p.x - 60, p.y - 60);
-      if (connectSources(n.id, 'in', fromId)) flash('已新建图片节点并接上');
-      return;
-    }
-    if (kind === 'out') {
-      const out = addOutNode(p.x - 40, p.y - 50, { linked: true }, true);
-      if (connectSources(out.id, 'in', fromId)) flash('已新建图片输出并接上');
+      const n = addBlankNode(p.x - 60, p.y - 60);
+      if (connectSources(n.id, 'in', fromId)) flash('已新建空白节点并接上');
       return;
     }
     if (kind === 'wf') {
@@ -13062,6 +13277,16 @@
         // 再配两个节点只是多两个要删的东西。这里直接给一个选中的图片节点。
         btn.onclick = () => addImageStarter();
         btn.title = '新建图片节点，直接输入提示词生成';
+      } else if (d.key === 'audio') {
+        btn.disabled = true;
+        btn.title = '音频生成暂未开放';
+      } else if (d.key === 'video') {
+        btn.onclick = () => {
+          const c = centerOfView();
+          const n = addImageNode(Math.round(c.x - 320), Math.round(c.y - 200));
+          selectOnly(n.id); switchGenerationMode(n, d.key);
+        };
+        btn.title = `新建生成节点，切换到${d.label}`;
       } else {
         const wf = pickWorkflowByKind(d.key);
         if (wf) {
@@ -15215,7 +15440,7 @@
     bar.appendChild(readout);
     bar.appendChild(paramRow);
     const genBar = panel.querySelector('.gen-bar');
-    if (genBar) panel.insertBefore(bar, genBar);
+    if (genBar) genBar.parentElement.insertBefore(bar, genBar);
     else panel.appendChild(bar);
     panel.classList.add('op-on');
     bar.addEventListener('pointerdown', (ev) => ev.stopPropagation());
@@ -15665,7 +15890,7 @@
     span.textContent = hit ? hit.label : '未选择工作流';
     // 图标一起换：只换字不换标，会出现「写着 Qwen、前面挂着 Krea 的标」
     const ico = box.querySelector('.gensel-icon');
-    if (ico) ico.innerHTML = wfIconHTML(hit ? hit.icon : '', 16);
+    if (ico) ico.innerHTML = wfIconHTML(hit ? hit.icon : '', 18);
     if (box) box.classList.toggle('is-empty', !hit);
     const btn = box.querySelector('.gm-btn');
     if (btn) btn.title = span.textContent;
