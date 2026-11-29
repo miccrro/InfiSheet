@@ -15,6 +15,7 @@
   --err: #f87171;
   --grid: rgba(255, 255, 255, 0.06);
   --radius: 10px;
+  --workspace-edge: 12px;
 
   /* ---------- 界面密度 ----------
      两套值，挂在 body[data-density] 上。默认舒适模式：图标更大、热区 40/36px、
@@ -35,6 +36,122 @@
   --ui-radius: 10px;      /* 按钮圆角 */
   --ui-label: inline;     /* 核心入口是否显示文字 */
 }
+
+#storyboardPage {
+  position: fixed; inset: auto; top: 72px; left: var(--workspace-edge); z-index: 62;
+  width: max-content; max-width: calc(100vw - 32px); height: auto; max-height: none;
+  margin: 0; padding: 0; border: 0; background: transparent; color: var(--text); overflow: visible;
+}
+#storyboardPage .asset-pane {
+  container-type: inline-size;
+  position: relative; width: 760px; max-width: calc(100vw - 32px);
+  height: min(820px, calc(100vh - 96px)); display: flex; flex-direction: column;
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 14px 42px rgba(0, 0, 0, 0.42); backdrop-filter: blur(14px);
+}
+#storyboardPage .asset-grip { position: absolute; left: -3px; top: 64px; bottom: 0; width: 7px; cursor: col-resize; z-index: 3; }
+#storyboardPage .asset-grip:hover { background: var(--accent); }
+#storyboardPage .asset-dragbar { cursor: move; user-select: none; flex-shrink: 0; padding: 12px; border-bottom: 1px solid var(--line); }
+#storyboardPage .storyboard-list { min-height: 0; overflow: auto; padding: 12px; align-content: start; }
+#storyboardPage .storyboard-empty { padding: 16px; }
+#storyboardPage header, .storyboard-shot-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#storyboardPage header { justify-content: space-between; }
+#storyboardPage header > div:last-child { display: flex; gap: 8px; }
+#storyboardPage h1 { font-size: 18px; margin: 0 0 4px; }
+#storyboardPage header p, .storyboard-empty, .storyboard-status { color: var(--dim); margin: 0; }
+.storyboard-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.storyboard-shot { min-width: 0; display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: start; gap: 8px 12px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.storyboard-shot-head { grid-column: 1 / -1; }
+.storyboard-shot > :not(.storyboard-shot-head):not(.storyboard-media) { grid-column: 2; min-width: 0; }
+#storyboardPage .storyboard-media { position: relative; display: grid; grid-column: 1; grid-row: 2; min-width: 0; align-self: stretch; }
+#storyboardPage .storyboard-preview { border-radius: 8px; height: 100%; min-height: 160px; }
+#storyboardPage .storyboard-clear-image { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 28px; height: 28px; padding: 4px; background: #1a1a1ae6; color: var(--text); }
+#storyboardPage .storyboard-clear-image[hidden] { display: none; }
+#storyboardPage .storyboard-zoom-image { position: absolute; right: 44px; top: 8px; display: grid; place-items: center; width: 28px; height: 28px; padding: 4px; background: #1a1a1ae6; color: var(--text); }
+#storyboardPage .storyboard-zoom-image[hidden] { display: none; }
+#storyboardPage .storyboard-zoom-image svg { width: 18px; height: 18px; }
+#storyboardPage .storyboard-clear-image:hover { color: var(--err); border-color: var(--err); }
+#storyboardPage .storyboard-clear-image svg, #storyboardPage .storyboard-generate svg { width: 18px; height: 18px; }
+.storyboard-editor { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.storyboard-editor > label { flex: 1; }
+/* 提示词单独放大：只放大这一块输入区，卡片其余部分不动。
+   按钮贴卡片右上角，和「镜头描述 / 生成提示词」那一行同一水平线。 */
+.storyboard-expand {
+  position: absolute; top: 6px; right: 6px; display: grid; place-items: center;
+  width: 26px; height: 26px; padding: 5px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--dim); cursor: pointer;
+}
+.storyboard-expand:hover:not(:disabled) { color: var(--text); background: rgba(255, 255, 255, 0.06); border-color: var(--line); }
+.storyboard-expand:disabled { opacity: 0.35; cursor: default; }
+.storyboard-expand svg { width: 15px; height: 15px; }
+/* 放大窗口：比生成面板那扇矮一档，里面只有输入区，没有底栏参数。 */
+.sb-expand-box {
+  width: min(880px, 88vw); height: min(72vh, 620px);
+  display: flex; flex-direction: column; overflow: hidden;
+  background: #121419; border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
+}
+.sb-expand-text {
+  flex: 1 1 auto; min-height: 0; resize: none; border: 0; outline: none;
+  padding: 14px 16px; background: transparent; color: var(--text);
+  font: inherit; font-size: 13.5px; line-height: 1.8;
+}
+.sb-expand-text::placeholder { color: var(--faint); }
+#storyboardPage .storyboard-editor textarea { flex: 1; height: 80px; padding: 4px 0; background: transparent; border: 0; }
+.storyboard-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.storyboard-controls .storyboard-workflow { flex: 1 1 100px; min-width: 0; }
+#storyboardPage .storyboard-workflow { display: flex; align-items: center; gap: 6px; background: transparent; border: 0; padding: 4px 0; text-align: left; }
+.storyboard-workflow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storyboard-workflow-icon { display: flex; align-items: center; flex-shrink: 0; }
+#storyboardPage .storyboard-options { display: flex; align-items: center; gap: 4px; background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+#storyboardPage .storyboard-clear-prompt, #storyboardPage .storyboard-style { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; padding: 4px; background: transparent; border: 1px solid transparent; color: var(--dim); }
+#storyboardPage .storyboard-clear-prompt svg, #storyboardPage .storyboard-style svg { width: 18px; height: 18px; }
+#storyboardPage .storyboard-style .gs-ico { display: flex; }
+#storyboardPage .storyboard-style.on { color: var(--accent); border-color: var(--line); }
+#storyboardPage .storyboard-clear-prompt:hover, #storyboardPage .storyboard-style:hover { background: var(--panel); color: var(--text); }
+#storyboardPage .storyboard-generate { display: grid; place-items: center; width: 32px; height: 32px; padding: 6px; flex-shrink: 0; }
+@container (max-width: 560px) {
+  .storyboard-shot { grid-template-columns: minmax(0, 1fr); }
+  .storyboard-shot > :not(.storyboard-shot-head):not(.storyboard-media),
+  #storyboardPage .storyboard-media { grid-column: 1; grid-row: auto; }
+}
+.storyboard-shot-head button:first-child { cursor: grab; flex-shrink: 0; }
+/* 镜头标题：⠿ + 编号 + 自定义名 + 悬停才露出的铅笔。名字太长就省略，
+   编号永远可见（顺序是拖出来的，不能因为改名就看不见自己在第几个）。 */
+.storyboard-shot-head .storyboard-shot-handle { display: flex; align-items: center; gap: 6px; max-width: 62%; min-width: 0; }
+.storyboard-shot-handle .sb-grip { flex-shrink: 0; }
+.storyboard-shot-handle .sb-num { flex-shrink: 0; white-space: nowrap; }
+.storyboard-shot-handle .sb-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.storyboard-shot-handle .sb-name::before { content: '· '; color: var(--faint); }
+.storyboard-shot-handle .sb-edit { display: flex; flex-shrink: 0; color: var(--dim); opacity: 0; transition: opacity 0.12s; }
+.storyboard-shot-handle:hover .sb-edit,
+.storyboard-shot-handle:focus-visible .sb-edit { opacity: 1; }
+.storyboard-shot-handle .sb-edit svg { width: 13px; height: 13px; }
+.storyboard-shot-head .storyboard-rename {
+  flex: 0 1 200px; width: 200px; max-width: 62%; min-width: 90px;
+  padding: 3px 7px; font: inherit; color: var(--text);
+  background: var(--panel-2); border: 1px solid var(--accent); border-radius: 6px;
+}
+.storyboard-shot-head .storyboard-rename:focus { outline: none; }
+.storyboard-shot-head .storyboard-status { flex: 1; min-width: 0; font-size: 12px; }
+.storyboard-shot-head > .storyboard-import { margin-left: auto; flex-shrink: 0; }
+.storyboard-shot-head > button:last-child { flex-shrink: 0; }
+.storyboard-preview { position: relative; width: 100%; padding: 0; border: 1px solid transparent; aspect-ratio: 16 / 9; background: var(--panel-2); display: grid; place-items: center; overflow: hidden; border-radius: 4px; color: var(--dim); cursor: pointer; white-space: normal; }
+.storyboard-preview:not(:disabled):hover { border-color: var(--accent); }
+.storyboard-replace-hint { position: absolute; inset: auto 0 0; padding: 4px; background: #000b; color: var(--text); opacity: 0; }
+.storyboard-preview:hover .storyboard-replace-hint, .storyboard-preview:focus-visible .storyboard-replace-hint { opacity: 1; }
+.storyboard-preview img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+.storyboard-preview [hidden] { display: none; }
+.storyboard-shot label { display: flex; flex-direction: column; gap: 4px; }
+.storyboard-shot > label:not(:has(textarea)) { flex-direction: row; align-items: center; gap: 8px; white-space: nowrap; }
+.storyboard-shot textarea, .storyboard-shot select { width: 100%; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-2); color: var(--text); font: inherit; }
+.storyboard-shot textarea { height: 64px; min-height: 48px; resize: vertical; }
+.storyboard-shot input, .storyboard-shot select { min-width: 0; max-width: 100%; flex: 1; }
+.storyboard-status { min-height: 20px; overflow-wrap: anywhere; }
+.storyboard-status:empty { display: none; }
+#storyboardPage button:focus-visible, #storyboardEntry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 600px) { #storyboardPage { top: 56px; max-width: calc(100vw - 24px); } #storyboardPage .asset-pane { max-width: calc(100vw - 24px); height: calc(100vh - 72px); } }
 /* 紧凑模式：和以前一样密，只是把新加的文字收回去 */
 body[data-density="compact"] {
   --ui-icon: 18px;
@@ -1747,8 +1864,11 @@ body.resizing .node-resize { opacity: 1; }
 /* ---------- 全局设置 ---------- */
 /* 左边一格导航、右边一格内容。以前是一条长滚动（工作流列表挤在中间），
    工作流库又另外占一个整屏弹窗；现在两者合一，面板也就得从 560px 宽的长条改成两栏。 */
+/* z-index 必须高过浮动面板（故事板 / 资产库都是 62）：设置是整屏模态，
+   盖不住它们就会变成「故事板压在设置上」。仍低于 setupCard(64) / residueCard(66)，
+   这两张卡片本来就要叠在设置之上弹。 */
 #appSettings {
-  position: fixed; inset: 0; z-index: 61; display: flex;
+  position: fixed; inset: 0; z-index: 63; display: flex;
   align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55);
 }
 /* 高度写死：切格、搜索、列表长短都不该让面板跳一下。
@@ -2777,7 +2897,7 @@ button.primary { border-radius: 999px; }
    它们都是 6~8px 的圆角矩形，不是胶囊，也必须在这条链里排除，否则写了也盖不住。
    底栏的 .dock-btn 也是：它现在是「图标 + 文字」的宽按钮，要的是 10px 圆角矩形，
    做成 999px 会变成一颗药丸。 */
-button:not(#newCanvas):not(.cap-btn):not(.quick-card):not(.recent-card):not(.pm):not(.proj-card):not(.swatch):not(.dot-i):not(.go-ratio):not(.go-opt):not(.tab):not(.sp-cell):not(.sp-x):not(.chip):not(.gen-run):not(.of-btn):not(.wf-del):not(.wf-check):not(.wf-share):not(.wf-star):not(.dock-orb):not(.pc-more):not(.cover-cell):not(.it-btn):not(.tcp-swatch):not(.tcp-reset):not(.tf-done):not(.tpp-btn):not(.icon-pick):not(.wf-ico-btn):not(.dock-btn):not(.rb-btn):not(.pc-check):not(.sm-tool):not(.sm-btn) {
+button:not(#newCanvas):not(.cap-btn):not(.quick-card):not(.recent-card):not(.pm):not(.proj-card):not(.swatch):not(.dot-i):not(.go-ratio):not(.go-opt):not(.tab):not(.sp-cell):not(.sp-x):not(.chip):not(.gen-run):not(.of-btn):not(.wf-del):not(.wf-check):not(.wf-share):not(.wf-star):not(.dock-orb):not(.pc-more):not(.cover-cell):not(.it-btn):not(.tcp-swatch):not(.tcp-reset):not(.tf-done):not(.tpp-btn):not(.icon-pick):not(.wf-ico-btn):not(.dock-btn):not(.rb-btn):not(.pc-check):not(.sm-tool):not(.sm-btn):not(.storyboard-preview):not(.storyboard-options) {
   border-radius: 999px;
 }
 #viewTools .vt.zoom { border-radius: 999px; }
@@ -3068,7 +3188,7 @@ button.primary:hover,
    资产管理：画布内浮动窗口
    ========================================================= */
 #assetPane {
-  position: fixed; top: 72px; right: 16px; z-index: 62;
+  position: fixed; top: 72px; right: var(--workspace-edge); z-index: 62;
   pointer-events: none;
 }
 #assetPane .asset-pane {
@@ -3342,7 +3462,7 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 #assetPane .asset-hint .asset-restore:hover { color: var(--text); }
 #assetPane .asset-hint-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 520px) {
-  #assetPane { right: 8px; top: 56px; }
+  #assetPane { right: var(--workspace-edge); top: 56px; }
   #assetPane .asset-pane { max-width: calc(100vw - 16px); height: min(760px, calc(100vh - 72px)); }
   #assetPane .asset-controls { gap: 6px; }
   #assetPane .asset-groups { gap: 4px; }
@@ -4669,7 +4789,7 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 }
 
 /* 四条条的屏幕边距也统一成 12px：以前 8 / 10 / 12 / 14 混着来，四角不齐 */
-#topBar { padding: 12px; }
+#topBar { padding: 12px var(--workspace-edge); }
 #viewTools { left: 12px; bottom: 12px; }
 #dockWrap { bottom: 12px; }
 #dockWrap[data-dock="bottom"] { bottom: 12px; }

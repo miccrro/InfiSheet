@@ -23,6 +23,7 @@ const browserGlobals = {
   File: 'readonly',
   FileReader: 'readonly',
   FormData: 'readonly',
+  DataTransfer: 'readonly',
   Image: 'readonly',
   Audio: 'readonly',
   URL: 'readonly',

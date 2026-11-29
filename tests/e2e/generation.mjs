@@ -38,6 +38,24 @@ try {
   await page.evaluate(`localStorage.setItem('infisheet-project', '${projectId}')`);
   await page.evaluate(`location.hash = '#canvas'; location.reload()`);
   await page.waitFor(`!!document.querySelector('#nodes .node[data-id="i1"]')`, 10000);
+  const rightClick = await page.evaluate(`(() => {
+    const blocked = (target) => {
+      const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+      target.dispatchEvent(ev); return ev.defaultPrevented;
+    };
+    return { canvas: blocked(document.getElementById('stage')), image: blocked(document.querySelector('.thumb img')), prompt: blocked(document.querySelector('.gen-prompt')) };
+  })()`);
+  if (!rightClick.canvas || !rightClick.image || rightClick.prompt) {
+    throw new Error('canvas native context menu must be blocked while preserving text editing: ' + JSON.stringify(rightClick));
+  }
+  await page.evaluate(`document.querySelector('.n-genon').click()`);
+  if (!await page.evaluate(`!document.querySelector('.node[data-id="i1"] .gen-panel') && document.querySelector('.n-genon').getAttribute('aria-expanded') === 'false'`)) {
+    throw new Error('collapse must retain the toggle and hide the generator');
+  }
+  await page.evaluate(`document.querySelector('.n-genon').click()`);
+  if (!await page.evaluate(`document.querySelector('.gen-prompt').textContent === '图片草稿' && document.querySelector('.n-genon').getAttribute('aria-expanded') === 'true'`)) {
+    throw new Error('expansion must preserve the prompt and retain the toggle');
+  }
   await page.waitFor(`document.querySelector('.thumb')?.getBoundingClientRect().width === 132
     && document.querySelector('.thumb')?.getBoundingClientRect().height === 132`);
   const initialHeights = await page.evaluate(`window.__imageHeights`);
@@ -124,6 +142,24 @@ try {
   await page.waitFor(`document.querySelector('.gen-prompt')?.textContent === '文本草稿'`);
   await page.evaluate(`localStorage.setItem('infisheet-project', 'generation-empty'); location.reload()`);
   await page.waitFor(`!!document.querySelector('.thumb.is-empty')`, 10000);
+  const uploadClicks = await page.evaluate(`(() => {
+    const original = HTMLInputElement.prototype.click;
+    let opened = 0;
+    HTMLInputElement.prototype.click = function () { if (this.type === 'file') opened++; else original.call(this); };
+    try {
+      const add = document.querySelector('.generation-add');
+      add.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }));
+      const single = opened;
+      add.dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true }));
+      add.dispatchEvent(new MouseEvent('dblclick', { detail: 2, bubbles: true }));
+      const double = opened;
+      add.click();
+      return { single, double, keyboard: opened };
+    } finally { HTMLInputElement.prototype.click = original; }
+  })()`);
+  if (uploadClicks.single !== 0 || uploadClicks.double !== 1 || uploadClicks.keyboard !== 2) {
+    throw new Error('empty-node upload must require double click and retain keyboard activation: ' + JSON.stringify(uploadClicks));
+  }
   await page.click('.node[data-id="i1"] .node-title');
   await page.screenshot(path.join(TMP, 'generation-framework.png'));
   const layout = await page.evaluate(`(() => {

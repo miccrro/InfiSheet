@@ -13,6 +13,7 @@
 
   const state = {
     nodes: [],
+    storyboard: [],
     links: [],
     view: { x: 80, y: 60, k: 1 },
     seq: 1,
@@ -287,7 +288,7 @@
   // 画布缩放范围：15% ~ 800%（800% 用来抠像素级对齐、看 1px 的边）
   const ZOOM_MIN = 0.15;
   const ZOOM_MAX = 8;
-  const getNode = (id) => state.nodes.find((n) => n.id === id);
+  const getNode = (id) => state.nodes.find((n) => n.id === id) || state.storyboard.find((n) => n.id === id);
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // 焦点在输入控件 / 富文本里时，全局快捷键（Delete、空格平移、F 适配…）都要放行
   const FIELD_SEL = 'input, textarea, select, [contenteditable="true"]';
@@ -470,21 +471,24 @@
       dimEl = document.createElement('span');
       dimEl.className = 'n-dim';
       title.appendChild(dimEl);
-      // 纯图片节点：只放图，不摆生成面板（加载图片进来的就是这种）。想要生成时点这颗药丸。
-      if (n.plain) {
+      // plain 只控制面板收起；生成参数继续保存在 n.gen 中。
+      {
         const gb = document.createElement('button');
         gb.type = 'button';
         gb.className = 'n-genon';
-        gb.title = '这个节点只放图。点一下给它加上生成面板（拿它当参考图去生成）';
-        gb.textContent = '生成';
+        gb.title = n.plain ? '展开生成面板' : '收起生成面板';
+        gb.textContent = n.plain ? '展开' : '收起';
+        gb.setAttribute('aria-label', gb.title);
+        gb.setAttribute('aria-expanded', String(!n.plain));
+        gb.onpointerdown = (ev) => ev.stopPropagation();
         gb.onclick = (ev) => {
           ev.stopPropagation();
-          delete n.plain;
+          if (n.plain) delete n.plain;
+          else n.plain = true;
           selectOnly(n.id);
           rerenderNode(n.id);
           queueSave();
           commit();
-          flash('已打开生成面板');
         };
         title.appendChild(gb);
       }
@@ -983,7 +987,11 @@
       if (placeholder) {
         placeholder.innerHTML = '';
         const add = makeGenControlButton({ className: 'generation-add chip', html: icon('plus'),
-          title: '上传图片', onClick: (ev) => { ev.stopPropagation(); pickImage(n); } });
+          title: '双击上传图片', onClick: (ev) => {
+            // 鼠标双击交给外层 thumb；键盘激活按钮时没有点击次数。
+            if (ev.detail === 0) { ev.stopPropagation(); pickImage(n); }
+          } });
+        add.setAttribute('aria-label', '上传图片（鼠标双击，键盘 Enter 或空格）');
         placeholder.appendChild(add);
       }
       if (n.title === '图片') el.querySelector('.n-name').textContent = '空白节点';
@@ -3491,7 +3499,7 @@
     return button;
   }
 
-  function buildGenPanel(n) {
+  function initImageGen(n) {
     // 快照恢复出来的 gen 可能只有部分字段（提示词 / 工作流 / 画幅 / 张数 / 组图），这里补齐默认值。
     // **两件事必须同时做到**：
     // 1. 原地补（不换对象）——正在跑的那次 generateImage 在开头就把 n.gen 存成了局部变量 g，
@@ -3522,6 +3530,11 @@
     // 真删掉了才清空成「未选择工作流」——以前这里一律回落到「默认工作流」，
     // 等于删了一个却悄悄换成另一个，用户根本不知道自己手上这版参数变成了什么。
     if (g.wf && !wfOptions().some((o) => o.id === g.wf)) resolveWfId(n);
+    return g;
+  }
+
+  function buildGenPanel(n) {
+    const g = initImageGen(n);
     const panel = document.createElement('div');
     // 不再有「加宽面板」这一档：那颗按钮改成开独立放大编辑区了，宽度固定在左右各外扩 20px
     panel.className = 'gen-panel';
@@ -4259,7 +4272,7 @@
           runsOf(n);
           // 空节点和一次性编辑节点由结果直接填入；原图仍在源节点。
           const smartReplace = !!g.smartReplace;
-          const replaceInPlace = smartReplace || !!g.replaceOnComplete;
+          const replaceInPlace = smartReplace || !!g.replaceOnComplete || state.storyboard.includes(n);
           const hadImage = !!n.dataURL && !replaceInPlace;
           let batchItems = imgs.map((x) => ({ url: artifactURL(x), filename: x.filename, subfolder: x.subfolder, type: x.type }));
           // 裁切重绘：模型出的是「那一小块」，得贴回原图原位才是一张完整的图。
@@ -4338,7 +4351,7 @@
               ? `重绘结果已贴回原图原位，另存 ${born.length} 个图片节点（在右侧，原节点保留原图）`
               : `已生成 ${born.length} 个图片节点（在右侧，原节点保留原图）`);
           } else if (replaceInPlace && !short) {
-            flash(smartReplace
+            flash(state.storyboard.includes(n) ? '分镜图片已生成' : smartReplace
               ? '智能编辑已完成，结果已放进编辑节点（原图保留）'
               : '高清已完成，结果已放进高清节点（原图保留）');
           }
@@ -5741,7 +5754,7 @@
     // 两者是 AND 关系（筛「生成」+「人像」= 人像组里的生成结果）。
   }
 
-  function bindAssetPaneResize(box) {
+  function bindAssetPaneResize(box, storagePrefix = 'infisheet-asset') {
     const paneEl = box.querySelector('.asset-pane');
     const grip = box.querySelector('.asset-grip');
     const dragBar = box.querySelector('.asset-dragbar');
@@ -5753,11 +5766,11 @@
       return v;
     };
     try {
-      const saved = Number(localStorage.getItem('infisheet-asset-w') || 0);
+      const saved = Number(localStorage.getItem(`${storagePrefix}-w`) || 0);
       if (saved) applyPaneW(saved);
     } catch { /* 隐私模式读不了，用默认宽度 */ }
     try {
-      const savedPos = JSON.parse(localStorage.getItem('infisheet-asset-pos') || 'null');
+      const savedPos = JSON.parse(localStorage.getItem(`${storagePrefix}-pos`) || 'null');
       if (savedPos && Number.isFinite(savedPos.x) && Number.isFinite(savedPos.y)) {
         box.style.left = `${Math.max(0, Math.min(window.innerWidth - paneEl.offsetWidth, savedPos.x))}px`;
         box.style.top = `${Math.max(0, Math.min(window.innerHeight - 120, savedPos.y))}px`;
@@ -5769,8 +5782,8 @@
       box.style.left = '';
       box.style.top = '';
       try {
-        localStorage.removeItem('infisheet-asset-w');
-        localStorage.removeItem('infisheet-asset-pos');
+        localStorage.removeItem(`${storagePrefix}-w`);
+        localStorage.removeItem(`${storagePrefix}-pos`);
       } catch { /* 本次仍可复位 */ }
     };
     dragBar.onpointerdown = (ev) => {
@@ -5788,7 +5801,7 @@
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         const r = box.getBoundingClientRect();
-        try { localStorage.setItem('infisheet-asset-pos', JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch { /* 忽略 */ }
+        try { localStorage.setItem(`${storagePrefix}-pos`, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) })); } catch { /* 忽略 */ }
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp, { once: true });
@@ -5817,7 +5830,7 @@
         if (frame) cancelAnimationFrame(frame);
         applyPaneW(pendingW);
         document.body.classList.remove('asset-resizing');
-        try { localStorage.setItem('infisheet-asset-w', String(Math.round(paneEl.getBoundingClientRect().width))); } catch { /* 忽略 */ }
+        try { localStorage.setItem(`${storagePrefix}-w`, String(Math.round(paneEl.getBoundingClientRect().width))); } catch { /* 忽略 */ }
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
@@ -5826,7 +5839,7 @@
     grip.ondblclick = (ev) => {
       ev.stopPropagation();
       paneEl.style.width = '';
-      try { localStorage.removeItem('infisheet-asset-w'); } catch { /* 忽略 */ }
+      try { localStorage.removeItem(`${storagePrefix}-w`); } catch { /* 忽略 */ }
     };
 
   }
@@ -10250,6 +10263,14 @@
   function focusJobNode(id) {
     const n = id ? getNode(id) : null;
     if (!n) { flash('这条任务的节点已经不在画布上了'); return; }
+    if (state.storyboard.includes(n)) {
+      closeQueue();
+      if (!document.getElementById('storyboardPage')) openStoryboard();
+      const shot = document.querySelector(`[data-shot-id="${CSS.escape(id)}"]`);
+      shot?.scrollIntoView({ block: 'nearest' });
+      shot?.querySelector('textarea')?.focus();
+      return;
+    }
     selectOnly(n.id);
     const el = nodesEl.querySelector(`.node[data-id="${CSS.escape(n.id)}"]`);
     const r = stage.getBoundingClientRect();
@@ -10889,6 +10910,73 @@
     inp.click();
   }
 
+  function serializeNode(n) {
+    // 扩图是**临时编辑态**：拖动时 gen.size/custom 被改写成「扩完之后」的尺寸，
+    // 可图还是原图。这两项直接存进去，刷新后就变成「尺寸档写着 1344×1200、图是 688×736」，
+    // 下次生成按错的尺寸跑 —— 正是这个功能最早要修的那个 bug。存开框前的值。
+    const ob = n.gen && n.gen.outpaint && n.gen.opBackup ? n.gen.opBackup : null;
+    return {
+    id: n.id, type: n.type, title: n.title, x: n.x, y: n.y, w: n.w, h: n.h,
+    generationMode: n.generationMode, generationModes: n.generationModes, tag: n.tag,
+    storyboardOrder: n.storyboardOrder,
+    value: n.value, dataURL: n.dataURL, uploaded: n.uploaded, filename: n.filename,
+    inferSource: n.type === 'text' ? n.inferSource : undefined,
+    // 文本节点：富文本 HTML + 底色。value 仍然存一份纯文本，老版本读档也不会空
+    html: n.type === 'text' ? n.html : undefined,
+    bg: n.type === 'text' ? n.bg : undefined,
+    graph: n.graph, slots: n.slots, outputs: n.outputs, values: n.values,
+    nodeCount: n.nodeCount, unknownTypes: n.unknownTypes,
+    // 动态图片组容量：不存的话刷新后多图连接又退回「只认第一张」
+    autogrow: n.autogrow && n.autogrow.length ? n.autogrow : undefined,
+    artifacts: n.artifacts, status: 'idle', statusText: n.statusText,
+    // 纯图片节点：只放一张图，不挂下面的生成面板。丢了它刷新后图片下面
+    // 会突然长出一整块提示词 / 工作流 / 生成，节点高度也跟着变，画布布局就乱了
+    plain: n.plain || undefined,
+    // 生成器的提示词 / 工作流 / 画幅 / 张数 / 组图要跟着画布存下来，
+    // 否则刷新后图片节点只剩一张图，参数和多图切换全丢（运行态 busy/status 不存）
+    gen: n.gen ? {
+      prompt: n.gen.prompt, wf: n.gen.wf,
+      // 视频生成参数与提示词一起随画布保存
+      resolution: n.gen.resolution, duration: n.gen.duration, videoType: n.gen.videoType,
+      reference: n.gen.reference || '',
+      videoStyle: n.type === 'video' ? (n.gen.videoStyle || null) : undefined,
+      // 遮罩换走之前是哪一份：不存的话刷新后清掉遮罩就卡在「局部重绘」上，
+      // 出图和原图逐位相同（这类坏最难自查），而用户也没法还原刚才的选择
+      wfMaskBack: n.gen.wfMaskBack || undefined,
+      aspect: ob ? ob.aspect : n.gen.aspect, size: ob ? ob.size : n.gen.size,
+      aspectSet: n.type === 'video' ? !!n.gen.aspectSet : undefined,
+      // 智能画幅：不存的话刷新后变 undefined，手选过的比例会被当成「智能」重算一遍
+      aspectAuto: !!(ob ? ob.aspectAuto : n.gen.aspectAuto),
+      // 智能档出图用的是原图像素，不存就只能退回比例 + 清晰度那套口径
+      autoW: ob ? ob.autoW : n.gen.autoW,
+      autoH: ob ? ob.autoH : n.gen.autoH,
+      // 倍数不存的话，刷新后 2× 出的图会退回 1× 的尺寸，重跑一次就小一半
+      autoScale: (ob ? ob.autoScale : n.gen.autoScale) || 1,
+      custom: (ob ? ob.custom : n.gen.custom) || null,   // 自定义宽高：size==='custom' 时用它，切回档位也留着
+      batch: n.gen.batch, gallery: n.gen.gallery, idx: n.gen.idx || 0,
+      // 生成历史：每次一条（时间/提示词/种子/尺寸/产物）。上限见 RUN_CAP，别让存档无限长
+      runs: n.gen.runs || [],
+      // 种子：seedMode=random 时每次生成换一个，fixed 时钉住（复现某一张靠它）
+      seedMode: n.gen.seedMode || 'random', seed: n.gen.seed == null ? null : n.gen.seed,
+      ignoredTextRefs: n.gen.ignoredTextRefs || [],
+      extras: n.gen.extras || [],   // @ 引用来的图（只存节点 id，图本身还是走 /api/view）
+      // 风格只存指针 {cat,i,cn}，不存那句四百字的英文模板：模板在 static/styles/ 里，
+      // 存副本的话改了风格库，老画布还按旧句子出图，对不上号
+      style: n.type === 'video' ? undefined : (n.gen.style || null),
+      // 智能编辑的标记：矢量的几笔，和遮罩一样小。存下来刷新后标记还在图上，
+      // 能接着改；不存的话一刷新就只剩一张光图，用户以为刚才白标了
+      smart: n.gen.smart && n.gen.smart.strokes ? n.gen.smart : undefined,
+      smartDraft: n.gen.smartDraft && n.gen.smartDraft.strokes ? n.gen.smartDraft : undefined,
+      smartHint: n.gen.smartHint || undefined,
+      smartReplace: !!n.gen.smartReplace || undefined,
+      replaceOnComplete: !!n.gen.replaceOnComplete || undefined,
+    } : null,
+    // 遮罩：按「图片身份」索引的笔画列表（不是位图，也不是节点级字段）。
+    // 只存矢量笔画，10 笔约 2KB；重开时精确重放，不做「从 PNG 反推」那种有损还原。
+    masks: n.masks && Object.keys(n.masks).length ? n.masks : undefined,
+    };
+  }
+
   function serialize() {
     return {
       version: 2,
@@ -10902,76 +10990,16 @@
       minimapOn: state.minimapOn,
       groups: state.groups,
       links: state.links,
-      nodes: state.nodes.map((n) => {
-        // 扩图是**临时编辑态**：拖动时 gen.size/custom 被改写成「扩完之后」的尺寸，
-        // 可图还是原图。这两项直接存进去，刷新后就变成「尺寸档写着 1344×1200、图是 688×736」，
-        // 下次生成按错的尺寸跑 —— 正是这个功能最早要修的那个 bug。存开框前的值。
-        const ob = n.gen && n.gen.outpaint && n.gen.opBackup ? n.gen.opBackup : null;
-        return {
-        id: n.id, type: n.type, title: n.title, x: n.x, y: n.y, w: n.w, h: n.h,
-        generationMode: n.generationMode, generationModes: n.generationModes, tag: n.tag,
-        value: n.value, dataURL: n.dataURL, uploaded: n.uploaded, filename: n.filename,
-        inferSource: n.type === 'text' ? n.inferSource : undefined,
-        // 文本节点：富文本 HTML + 底色。value 仍然存一份纯文本，老版本读档也不会空
-        html: n.type === 'text' ? n.html : undefined,
-        bg: n.type === 'text' ? n.bg : undefined,
-        graph: n.graph, slots: n.slots, outputs: n.outputs, values: n.values,
-        nodeCount: n.nodeCount, unknownTypes: n.unknownTypes,
-        // 动态图片组容量：不存的话刷新后多图连接又退回「只认第一张」
-        autogrow: n.autogrow && n.autogrow.length ? n.autogrow : undefined,
-        artifacts: n.artifacts, status: 'idle', statusText: n.statusText,
-        // 纯图片节点：只放一张图，不挂下面的生成面板。丢了它刷新后图片下面
-        // 会突然长出一整块提示词 / 工作流 / 生成，节点高度也跟着变，画布布局就乱了
-        plain: n.plain || undefined,
-        // 生成器的提示词 / 工作流 / 画幅 / 张数 / 组图要跟着画布存下来，
-        // 否则刷新后图片节点只剩一张图，参数和多图切换全丢（运行态 busy/status 不存）
-        gen: n.gen ? {
-          prompt: n.gen.prompt, wf: n.gen.wf,
-          // 视频生成参数与提示词一起随画布保存
-          resolution: n.gen.resolution, duration: n.gen.duration, videoType: n.gen.videoType,
-          reference: n.gen.reference || '',
-          videoStyle: n.type === 'video' ? (n.gen.videoStyle || null) : undefined,
-          // 遮罩换走之前是哪一份：不存的话刷新后清掉遮罩就卡在「局部重绘」上，
-          // 出图和原图逐位相同（这类坏最难自查），而用户也没法还原刚才的选择
-          wfMaskBack: n.gen.wfMaskBack || undefined,
-          aspect: ob ? ob.aspect : n.gen.aspect, size: ob ? ob.size : n.gen.size,
-          aspectSet: n.type === 'video' ? !!n.gen.aspectSet : undefined,
-          // 智能画幅：不存的话刷新后变 undefined，手选过的比例会被当成「智能」重算一遍
-          aspectAuto: !!(ob ? ob.aspectAuto : n.gen.aspectAuto),
-          // 智能档出图用的是原图像素，不存就只能退回比例 + 清晰度那套口径
-          autoW: ob ? ob.autoW : n.gen.autoW,
-          autoH: ob ? ob.autoH : n.gen.autoH,
-          // 倍数不存的话，刷新后 2× 出的图会退回 1× 的尺寸，重跑一次就小一半
-          autoScale: (ob ? ob.autoScale : n.gen.autoScale) || 1,
-          custom: (ob ? ob.custom : n.gen.custom) || null,   // 自定义宽高：size==='custom' 时用它，切回档位也留着
-          batch: n.gen.batch, gallery: n.gen.gallery, idx: n.gen.idx || 0,
-          // 生成历史：每次一条（时间/提示词/种子/尺寸/产物）。上限见 RUN_CAP，别让存档无限长
-          runs: n.gen.runs || [],
-          // 种子：seedMode=random 时每次生成换一个，fixed 时钉住（复现某一张靠它）
-          seedMode: n.gen.seedMode || 'random', seed: n.gen.seed == null ? null : n.gen.seed,
-          ignoredTextRefs: n.gen.ignoredTextRefs || [],
-          extras: n.gen.extras || [],   // @ 引用来的图（只存节点 id，图本身还是走 /api/view）
-          // 风格只存指针 {cat,i,cn}，不存那句四百字的英文模板：模板在 static/styles/ 里，
-          // 存副本的话改了风格库，老画布还按旧句子出图，对不上号
-          style: n.type === 'video' ? undefined : (n.gen.style || null),
-          // 智能编辑的标记：矢量的几笔，和遮罩一样小。存下来刷新后标记还在图上，
-          // 能接着改；不存的话一刷新就只剩一张光图，用户以为刚才白标了
-          smart: n.gen.smart && n.gen.smart.strokes ? n.gen.smart : undefined,
-          smartDraft: n.gen.smartDraft && n.gen.smartDraft.strokes ? n.gen.smartDraft : undefined,
-          smartHint: n.gen.smartHint || undefined,
-          smartReplace: !!n.gen.smartReplace || undefined,
-          replaceOnComplete: !!n.gen.replaceOnComplete || undefined,
-        } : null,
-        // 遮罩：按「图片身份」索引的笔画列表（不是位图，也不是节点级字段）。
-        // 只存矢量笔画，10 笔约 2KB；重开时精确重放，不做「从 PNG 反推」那种有损还原。
-        masks: n.masks && Object.keys(n.masks).length ? n.masks : undefined,
-        };
-      }),
+      nodes: state.nodes.map(serializeNode),
+      storyboard: state.storyboard.map(serializeNode),
     };
   }
 
   function load(data) {
     if (!data || !Array.isArray(data.nodes)) return false;
+    const storyboardPage = document.getElementById('storyboardPage');
+    if (!undoStack.applying) storyboardPage?.close();
+    else closePopMenu();
     closeBigEditor();       // 换画布/撤销时别让放大编辑区挂在一个已经不存在的节点上
     assetItems = null;      // 换了画布，「画布上的图」这一半就变了，下次打开资产面板重算
     const beforeLinks = (data.links || []).length;
@@ -10981,6 +11009,11 @@
       // 提示词节点改富文本之后，老存档只有纯文本 value：补一份 html 出来
       if (node.type === 'text' && node.html == null) node.html = textToHtml(node.value || '');
       return node;
+    });
+    state.storyboard = (Array.isArray(data.storyboard) ? data.storyboard : []).map((n) => {
+      const shot = { ...n, status: 'idle', timer: null };
+      initImageGen(shot);
+      return shot;
     });
     // 旧存档迁移：图片节点曾有过 in / ref 两种"参考图"连线，现在统一成「节点自己的图片」
     state.links = (data.links || []).map((l) => {
@@ -11014,6 +11047,7 @@
     dirty = false;
     applyView(); renderAll();
     syncChrome();
+    if (undoStack.applying) storyboardPage?._refresh();
     if (beforeLinks > state.links.length) flash(`已按新结构清理 ${beforeLinks - state.links.length} 条旧连线`);
     return true;
   }
@@ -11198,7 +11232,7 @@
       })());
       return seen.get(url);
     }
-    for (const n of state.nodes) {
+    for (const n of [...state.nodes, ...state.storyboard]) {
       if (typeof n.dataURL === 'string' && n.dataURL.startsWith('data:image/')) {
         const oldKey = imgKeyOf(n);
         n.dataURL = await store(n.dataURL);
@@ -11445,7 +11479,7 @@
       return;
     }
     if (act === 'home') { showHome(); return; }
-    if (act === 'storyboard') { showCanvas(); addScriptNode(); return; }
+    if (act === 'storyboard') { showCanvas(); openStoryboard(); return; }
     if (act === 'settings') { openSettingsSheet(); return; }
     if (act === 'assets') { showCanvas(); openAssetSheet(); return; }
     if (act === 'history') { showCanvas(); openSettingsSheet('history'); return; }
@@ -11842,6 +11876,61 @@
     addMenu.style.top = top + 'px';
     addMenu.focus({ preventScroll: true });
   }
+
+  async function pasteFromCanvasMenu(at) {
+    pointerWorld = at;
+    if (clipboard && clipboard.nodes.length) { pasteClipboard(); return; }
+    try {
+      const items = await navigator.clipboard.read();
+      const data = new DataTransfer();
+      for (const item of items) {
+        const imageType = item.types.find((type) => type.startsWith('image/'));
+        if (imageType) {
+          const blob = await item.getType(imageType);
+          data.items.add(new File([blob], `clipboard.${imageType.split('/')[1]}`, { type: imageType }));
+        } else {
+          for (const type of ['text/html', 'text/plain']) {
+            if (item.types.includes(type)) data.setData(type, await (await item.getType(type)).text());
+          }
+        }
+      }
+      pointerWorld = at;
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    } catch { flash('无法读取系统剪贴板，请按 Ctrl+V 粘贴'); }
+  }
+
+  stage.addEventListener('contextmenu', (ev) => {
+    if (isTypingTarget(ev.target)) return;
+    ev.preventDefault();
+    closeAddMenu();
+    const at = screenToWorld(ev.clientX, ev.clientY);
+    const nodeEl = ev.target.closest('.node');
+    const n = nodeEl ? getNode(nodeEl.dataset.id) : null;
+    if (n && n.type !== 'image') return;
+    if (n && !state.selected.has(n.id)) selectOnly(n.id);
+    const items = n ? [
+      ...(n.dataURL ? [
+        ['放大查看', () => openLightbox(n.dataURL, n.gen?.gallery, n.gen?.idx || 0, nodeImageInfo(n)), '', icon('expand')],
+        ['下载图片', () => downloadImage(n), '', icon('download')],
+      ] : []),
+      ['复制节点', () => copySelection(), '', icon('copy')],
+      [n.plain ? '展开生成面板' : '收起生成面板', () => {
+        nodesEl.querySelector(`.node[data-id="${CSS.escape(n.id)}"] .n-genon`)?.click();
+      }, '', icon('setting')],
+      ['删除节点', () => removeNode(n.id), 'danger', icon('clear')],
+    ] : [
+      ['新增节点', () => openAddMenu(ev.clientX, ev.clientY), '', icon('plus')],
+      ['粘贴', () => pasteFromCanvasMenu(at), '', icon('copy')],
+      ['全选', () => {
+        state.selected = new Set(state.nodes.map((node) => node.id));
+        state.linkSel.clear(); paintSelection();
+      }, '', icon('select')],
+      ['适应画布', () => fitView(), '', icon('zoom')],
+    ];
+    openPopMenu({ x: ev.clientX, y: ev.clientY }, items);
+    const menu = document.querySelector('.popmenu');
+    if (menu) menu.id = 'canvasContextMenu';
+  });
 
   stage.addEventListener('dblclick', (ev) => {
     if (ev.target.closest('.node, .group-head, #addMenu')) return;
@@ -13176,6 +13265,7 @@
     if (dirty) paintSelection();       // 里面会一并处理 #alignBar 与 #imgTools
     positionLinkDel();                 // linkSel 已清，这一句把删除按钮收起来
     closeAssetSheet();                 // 右侧资产抽屉
+    document.getElementById('storyboardPage')?.close();
     closeQueue();                      // 顶栏的任务队列面板
   }
 
@@ -13338,6 +13428,373 @@
     queueSave();
     flash('已放入文本节点：写剧本 / 分镜');
   }
+
+  function openStoryboard() {
+    if (document.getElementById('storyboardPage')) { document.getElementById('storyboardPage').close(); return; }
+    const page = document.createElement('dialog');
+    page.id = 'storyboardPage';
+    page.setAttribute('aria-labelledby', 'storyboardTitle');
+    page.innerHTML = `<section class="asset-pane"><div class="asset-grip" title="拖动调整宽度（双击复位）"></div><header class="asset-dragbar" title="拖动移动故事板"><div><h1 id="storyboardTitle">故事板</h1><p>按镜头组织画面，拖动镜头编号调整顺序 · 双击编号重命名 · 随当前项目保存</p></div>
+      <div><button class="primary" data-sb="add">＋ 新增分镜</button><button class="asset-reset" title="恢复默认位置和大小">复位</button><button data-sb="close" aria-label="关闭故事板">×</button></div></header>
+      <div class="storyboard-list"></div><p class="storyboard-empty">还没有分镜，点击「新增分镜」开始。</p></section>`;
+    const list = page.querySelector('.storyboard-list');
+    const shots = () => [...state.storyboard, ...state.nodes.filter((n) => Number.isFinite(n.storyboardOrder))]
+      .sort((a, b) => a.storyboardOrder - b.storyboardOrder);
+    // 镜头名存在 title 上。新建分镜和画布图片节点的默认标题（分镜 / 图片 / 空白节点）
+    // 都当「没起名」，否则每张卡片都会顶着「镜头 01 · 分镜」。
+    const DEFAULT_SHOT_TITLES = new Set(['', '分镜', '图片', '空白节点']);
+    const shotNameOf = (n) => {
+      const t = String(n.title || '').trim();
+      return DEFAULT_SHOT_TITLES.has(t) ? '' : t;
+    };
+    // 提示词单独放大：只把这一块 textarea 搬进浮层，卡片其余部分不动。
+    // 和生成面板的放大（be-mask）共用外壳，但窗口更矮、里面只有输入区。
+    // 不做 DOM 搬家：浮层里是自己的一块 textarea，input 时双向写回，
+    // 关闭时补一次 save()（和卡片里改完提示词一样，落一个撤销点）。
+    function openPromptEditor(n, promptEl) {
+      if (document.querySelector('.sb-expand-box')) return;
+      const mask = document.createElement('div');
+      mask.className = 'be-mask';
+      mask.innerHTML = `
+        <div class="sb-expand-box" role="dialog" aria-modal="true" aria-label="放大编辑镜头描述">
+          <div class="be-head">
+            <span class="be-ico">${icon('script')}</span>
+            <span class="be-title">镜头描述 / 生成提示词</span>
+            <span class="be-count"></span>
+            <button type="button" class="be-x" title="关闭（Esc）">×</button>
+          </div>
+          <textarea class="sb-expand-text" spellcheck="false" placeholder="描述场景、人物动作、景别和光线…" aria-label="镜头描述 / 生成提示词"></textarea>
+          <div class="be-foot">
+            <span class="be-tip">改动实时写回分镜 · Esc 关闭</span>
+            <button type="button" class="be-done">完成</button>
+          </div>
+        </div>`;
+      const ta = mask.querySelector('.sb-expand-text');
+      const count = mask.querySelector('.be-count');
+      ta.value = n.gen.prompt || '';
+      const paint = () => { count.textContent = `${ta.value.length} 字`; };
+      paint();
+      let dirty = false;
+      let closed = false;
+      const onKey = (ev) => {
+        if (ev.key !== 'Escape') return;
+        ev.preventDefault();
+        ev.stopPropagation();       // 别让 Esc 继续冒到故事板把整个浮窗关掉
+        close();
+      };
+      function close() {
+        if (closed) return;
+        closed = true;
+        document.removeEventListener('keydown', onKey, true);
+        mask.remove();
+        if (dirty) save();
+        sync();
+        if (promptEl.isConnected) promptEl.focus();
+      }
+      ta.oninput = () => {
+        n.gen.prompt = ta.value;
+        promptEl.value = ta.value;
+        dirty = true;
+        paint();
+        queueSave();
+      };
+      mask.addEventListener('pointerdown', (ev) => { if (ev.target === mask) close(); });
+      mask.querySelector('.be-x').onclick = close;
+      mask.querySelector('.be-done').onclick = close;
+      document.addEventListener('keydown', onKey, true);
+      document.body.appendChild(mask);
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }
+    const save = () => { queueSave(); commit(); };
+    function move(id, target) {
+      const ordered = shots();
+      const from = ordered.findIndex((n) => n.id === id);
+      if (from < 0 || target < 0 || target >= ordered.length) return;
+      ordered.splice(target, 0, ordered.splice(from, 1)[0]);
+      ordered.forEach((n, i) => { n.storyboardOrder = i; });
+      save(); render();
+    }
+    function button(text, action) {
+      const b = document.createElement('button');
+      b.textContent = text; b.onclick = action; return b;
+    }
+    function render() {
+      list.replaceChildren();
+      const ordered = shots();
+      page.querySelector('.storyboard-empty').hidden = ordered.length > 0;
+      ordered.forEach((n, index) => {
+        const card = document.createElement('article');
+        card.className = 'storyboard-shot'; card.dataset.shotId = n.id;
+        const head = document.createElement('div'); head.className = 'storyboard-shot-head';
+        const num = String(index + 1).padStart(2, '0');
+        const customName = shotNameOf(n);
+        const handle = document.createElement('button');
+        handle.type = 'button';
+        handle.className = 'storyboard-shot-handle';
+        handle.draggable = true;
+        handle.title = '拖动调整顺序（键盘：Alt+↑ / Alt+↓）· 双击或 F2 重命名';
+        handle.innerHTML = `<span class="sb-grip" aria-hidden="true">⠿</span><span class="sb-num">镜头 ${num}</span>`;
+        if (customName) {
+          const nameEl = document.createElement('span'); nameEl.className = 'sb-name'; nameEl.textContent = customName;
+          handle.appendChild(nameEl);
+        }
+        const pencil = document.createElement('span'); pencil.className = 'sb-edit'; pencil.innerHTML = icon('edit');
+        handle.appendChild(pencil);
+        handle.onclick = (ev) => { if (ev.target.closest('.sb-edit')) beginRename(); };
+        handle.ondblclick = (ev) => { ev.preventDefault(); beginRename(); };
+        // 重命名：编号位置换成输入框，回车 / 失焦保存，Esc 取消。
+        // 名称写在 title 上，和画布节点共用一份；清空就回到默认的「镜头 NN」。
+        function beginRename() {
+          if (handle.dataset.editing || !handle.isConnected) return;
+          handle.dataset.editing = '1';
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.className = 'storyboard-rename';
+          input.value = customName;
+          input.placeholder = `镜头 ${num}`;
+          input.maxLength = 24;
+          input.spellcheck = false;
+          input.setAttribute('aria-label', '镜头名称：回车保存，Esc 取消');
+          handle.replaceWith(input);
+          input.focus(); input.select();
+          let done = false;
+          const finish = (keep) => {
+            if (done) return;
+            done = true;
+            if (!keep) {
+              input.replaceWith(handle);
+              delete handle.dataset.editing;
+              handle.focus();
+              return;
+            }
+            n.title = input.value.trim().slice(0, 24) || '分镜';
+            save();
+            page._refresh();
+            list.querySelector(`[data-shot-id="${CSS.escape(n.id)}"] .storyboard-shot-handle`)?.focus();
+          };
+          input.onblur = () => finish(true);
+          input.onkeydown = (ev) => {
+            ev.stopPropagation();          // 别让 Esc 冒到页面去关掉故事板
+            if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+            else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+          };
+        }
+        handle.onkeydown = (ev) => {
+          if (ev.key === 'F2') { ev.preventDefault(); beginRename(); return; }
+          if (ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+            ev.preventDefault();
+            move(n.id, index + (ev.key === 'ArrowUp' ? -1 : 1));
+            list.querySelector(`[data-shot-id="${CSS.escape(n.id)}"] button`)?.focus();
+          }
+        };
+        handle.ondragstart = (ev) => { ev.dataTransfer.setData('text/plain', n.id); ev.dataTransfer.effectAllowed = 'move'; };
+        card.ondragover = (ev) => { if (ev.dataTransfer.types.includes('text/plain')) ev.preventDefault(); };
+        card.ondrop = (ev) => { ev.preventDefault(); move(ev.dataTransfer.getData('text/plain'), index); };
+        const del = button('删除', () => {
+          if (n.gen.busy) return;
+          if (state.nodes.includes(n)) removeNode(n.id);
+          else { state.storyboard = state.storyboard.filter((shot) => shot !== n); save(); }
+          render();
+        });
+        const importToCanvas = button('导入到画布', () => {
+          if (!n.dataURL || n.gen.busy) return;
+          const copy = JSON.parse(JSON.stringify(serializeNode(n)));
+          ['id', 'storyboardOrder', 'x', 'y'].forEach((key) => delete copy[key]);
+          delete copy.gen.replaceOnComplete;
+          const c = centerOfView();
+          if (image.naturalWidth && image.naturalHeight) {
+            copy.w = generatedNodeWidth({ w: image.naturalWidth, h: image.naturalHeight });
+            copy.h = copy.w * image.naturalHeight / image.naturalWidth;
+          }
+          const added = addImageNode(Math.round(c.x - (copy.w || 380) / 2),
+            Math.round(c.y - (copy.h || 240) / 2), copy);
+          selectOnly(added.id);
+          flash(`镜头 ${index + 1} 已导入画布`);
+        });
+        importToCanvas.className = 'storyboard-import';
+        importToCanvas.title = '将图片和生成参数复制到画布';
+        head.append(handle, importToCanvas, del);
+        const preview = document.createElement('button'); preview.type = 'button'; preview.className = 'storyboard-preview';
+        const media = document.createElement('div'); media.className = 'storyboard-media';
+        preview.setAttribute('aria-label', `双击上传或更换镜头 ${index + 1} 的图片（键盘 Enter 或空格）`);
+        preview.title = '双击上传或更换图片';
+        const image = document.createElement('img'); image.alt = `镜头 ${index + 1} 的画面`;
+        const empty = document.createElement('span'); empty.textContent = '双击上传图片，或填写描述后生成';
+        const replaceHint = document.createElement('span'); replaceHint.className = 'storyboard-replace-hint'; replaceHint.textContent = '双击更换图片';
+        preview.append(image, empty);
+        const editor = document.createElement('div'); editor.className = 'storyboard-editor';
+        const label = document.createElement('label'); label.textContent = '镜头描述 / 生成提示词';
+        const prompt = document.createElement('textarea'); prompt.rows = 4;
+        prompt.value = n.gen.prompt || ''; prompt.placeholder = '描述场景、人物动作、景别和光线…';
+        prompt.oninput = () => { n.gen.prompt = prompt.value; queueSave(); };
+        prompt.onchange = () => { commit(); renderAll(); };
+        label.appendChild(prompt);
+        const workflow = button('', () => {
+          if (popAnchor === workflow) { closePopMenu(); return; }
+          const dedicated = new Set([state.inferenceWorkflow, state.expansionWorkflow].filter(Boolean));
+          const items = wfOptions().filter((o) => !dedicated.has(o.id) || o.id === n.gen.wf);
+          openPopMenu(workflow, items.map((o) => [o.label, () => {
+            n.gen.wf = o.id; delete n.gen.wfMaskBack;
+            save(); renderAll(); sync();
+          }, o.id === n.gen.wf ? 'active' : '', wfIconHTML(o.icon, 16)]));
+        });
+        workflow.className = 'storyboard-workflow';
+        workflow.setAttribute('aria-label', '选择生成工作流');
+        workflow.setAttribute('aria-haspopup', 'menu');
+        const workflowIcon = document.createElement('span'); workflowIcon.className = 'storyboard-workflow-icon';
+        const workflowName = document.createElement('span'); workflowName.className = 'storyboard-workflow-name';
+        const workflowCaret = document.createElement('i'); workflowCaret.className = 'gm-caret';
+        workflow.append(workflowIcon, workflowName, workflowCaret);
+        const clearPrompt = button('', () => {
+          n.gen.prompt = ''; prompt.value = ''; save(); renderAll(); prompt.focus();
+        });
+        clearPrompt.className = 'storyboard-clear-prompt'; clearPrompt.innerHTML = icon('clear');
+        clearPrompt.title = '清空提示词'; clearPrompt.setAttribute('aria-label', '清空提示词');
+        const style = button('', () => openStyleMenu(style, n));
+        style.className = 'storyboard-style gen-style';
+        style.innerHTML = `<span class="gs-ico">${icon('palette')}</span>`;
+        style.setAttribute('aria-label', '选择生成风格');
+        const status = document.createElement('p'); status.className = 'storyboard-status'; status.setAttribute('role', 'status');
+        head.insertBefore(status, del);
+        const upload = document.createElement('input'); upload.type = 'file'; upload.accept = 'image/*'; upload.hidden = true;
+        upload.setAttribute('aria-label', '上传分镜图片');
+        const chooseImage = () => { if (!n.gen.busy) { upload.value = ''; upload.click(); } };
+        preview.onclick = (ev) => { if (ev.detail === 0) chooseImage(); };
+        preview.ondblclick = (ev) => { ev.stopPropagation(); chooseImage(); };
+        preview.appendChild(replaceHint);
+        upload.onchange = async () => {
+          const file = upload.files[0]; if (!file || n.gen.busy) return;
+          try {
+            const url = await new Promise((resolve, reject) => {
+              const reader = new FileReader(); reader.onload = () => resolve(reader.result);
+              reader.onerror = () => reject(new Error('读取图片失败')); reader.readAsDataURL(file);
+            });
+            await loadImageEl(url);
+            n.dataURL = url; n.uploaded = null; n.filename = file.name; n.gen.gallery = []; n.gen.idx = 0;
+            renderAll(); save(); sync();
+          } catch (err) { status.textContent = err.message; }
+        };
+        const generate = button('生成图片', async () => {
+          if (n.gen.busy) { cancelImageGeneration(n); sync(); return; }
+          if (!n.gen.prompt.trim() || !n.gen.wf) { status.textContent = '请先填写镜头描述，并选择生成工作流'; return; }
+          closePopMenu();
+          n.gen.replaceOnComplete = true;
+          await generateImage(n); sync();
+        });
+        generate.className = 'storyboard-generate';
+        generate.innerHTML = icon('arrowUp');
+        const clearImage = button('', () => {
+          if (n.gen.busy) return;
+          n.dataURL = null; n.uploaded = null; n.filename = null;
+          n.gen.gallery = []; n.gen.idx = 0;
+          renderAll(); save(); sync();
+        });
+        clearImage.className = 'storyboard-clear-image';
+        clearImage.innerHTML = icon('clear');
+        clearImage.title = '删除图片'; clearImage.setAttribute('aria-label', '删除分镜图片');
+        const zoomImage = button('', () => {
+          if (n.dataURL) openLightbox(n.dataURL, n.gen.gallery, n.gen.idx || 0, nodeImageInfo(n));
+        });
+        zoomImage.className = 'storyboard-zoom-image'; zoomImage.innerHTML = icon('expand');
+        zoomImage.title = '放大查看图片与生成详情'; zoomImage.setAttribute('aria-label', zoomImage.title);
+        media.append(preview, zoomImage, clearImage);
+        const options = button('', () => {
+          if (popAnchor === options) { closePopMenu(); return; }
+          openGenOpts(options, n.gen, () => { sync(); save(); }, n);
+        });
+        options.className = 'storyboard-options';
+        const optionGlyph = document.createElement('i'); optionGlyph.className = 'go-glyph';
+        const optionSummary = document.createElement('span');
+        const optionCaret = document.createElement('i'); optionCaret.className = 'gm-caret';
+        options.append(optionGlyph, optionSummary, optionCaret);
+        const controls = document.createElement('div'); controls.className = 'storyboard-controls';
+        controls.append(workflow, options, clearPrompt, style, generate);
+        prompt.addEventListener('keydown', (ev) => {
+          if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') { ev.preventDefault(); generate.click(); }
+        });
+        const expandPrompt = button('', () => openPromptEditor(n, prompt));
+        expandPrompt.className = 'storyboard-expand';
+        expandPrompt.innerHTML = icon('expand');
+        expandPrompt.title = '单独放大提示词';
+        expandPrompt.setAttribute('aria-label', '单独放大提示词');
+        editor.append(expandPrompt, label, controls);
+        card.append(head, media, editor, upload);
+        card._sync = () => {
+          if (n.dataURL && image.getAttribute('src') !== n.dataURL) image.src = n.dataURL;
+          image.hidden = !n.dataURL; empty.hidden = !!n.dataURL; replaceHint.hidden = !n.dataURL;
+          preview.disabled = !!n.gen.busy;
+          clearImage.hidden = !n.dataURL; clearImage.disabled = !!n.gen.busy;
+          importToCanvas.disabled = !n.dataURL || !!n.gen.busy;
+          zoomImage.hidden = !n.dataURL;
+          upload.disabled = !!n.gen.busy; del.disabled = !!n.gen.busy;
+          workflow.disabled = !!n.gen.busy; prompt.disabled = !!n.gen.busy;
+          expandPrompt.disabled = !!n.gen.busy;
+          options.disabled = !!n.gen.busy; clearPrompt.disabled = !!n.gen.busy; style.disabled = !!n.gen.busy;
+          const chosen = wfOptions().find((o) => o.id === n.gen.wf);
+          workflowName.textContent = chosen ? chosen.label : (modelNameOf(n.gen.wf) || '未选择工作流');
+          workflow.title = workflowName.textContent;
+          if (workflowIcon.dataset.icon !== (chosen?.icon || '')) {
+            workflowIcon.innerHTML = wfIconHTML(chosen?.icon || '', 18);
+            workflowIcon.dataset.icon = chosen?.icon || '';
+          }
+          const dims = dimsOf(n.gen);
+          const [glyphW, glyphH] = ratioGlyph(`${dims.width}:${dims.height}`, 16, 16);
+          optionGlyph.style.width = `${glyphW}px`; optionGlyph.style.height = `${glyphH}px`;
+          optionSummary.textContent = n.gen.aspectAuto
+            ? `智能 ${n.gen.aspect} ${autoScaleLabel(n.gen)} · ${dims.width}×${dims.height} · ${n.gen.batch}张`
+            : n.gen.size === 'custom' ? `${dims.width}×${dims.height} · ${n.gen.batch}张`
+              : `${n.gen.aspect} · ${sizeLabel(n.gen.size)} · ${n.gen.batch}张`;
+          options.title = `画幅 / 清晰度 / 张数 / 种子：${optionSummary.textContent} · `
+            + (n.gen.seedMode === 'fixed' ? `固定种子 ${n.gen.seed ?? 0}` : '每次随机种子');
+          paintStyleChip(style, n.gen.style);
+          syncGenRunButton(generate, !!n.gen.busy);
+          if (!n.gen.busy) { generate.title = '生成图片（Ctrl+Enter）'; generate.setAttribute('aria-label', '生成图片'); }
+          generate.setAttribute('aria-busy', String(!!n.gen.busy));
+          if (n.gen.status || n.gen.error) status.textContent = n.gen.error ? String(n.gen.error.message || n.gen.error) : n.gen.status;
+        };
+        list.appendChild(card);
+      });
+      sync();
+    }
+    function sync() { list.querySelectorAll('.storyboard-shot').forEach((card) => card._sync()); }
+    page.querySelector('[data-sb="add"]').onclick = () => {
+      const ordered = shots();
+      const shot = {
+        id: uid('shot'), type: 'image', title: '分镜', dataURL: null, uploaded: null,
+        storyboardOrder: ordered.length ? ordered[ordered.length - 1].storyboardOrder + 1 : 0,
+        gen: { wf: wfDefaultId('txt2img') || '' },
+      };
+      initImageGen(shot); state.storyboard.push(shot); save();
+      render(); list.lastElementChild?.querySelector('textarea').focus();
+    };
+    page.querySelector('[data-sb="close"]').onclick = () => page.close();
+    page._refresh = () => {
+      const scrollTop = list.scrollTop;
+      render();
+      list.scrollTop = scrollTop;
+    };
+    // 拦住背后画布的快捷键；文本框保留浏览器自身的文本撤销。
+    page.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Escape') { ev.preventDefault(); page.close(); return; }
+      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !isTypingTarget(ev.target)) {
+        const key = ev.key.toLowerCase();
+        if (key === 'z') { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
+        if (key === 'y') { ev.preventDefault(); redo(); return; }
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+        ev.preventDefault(); flushSave();
+      }
+    });
+    page.addEventListener('paste', (ev) => ev.stopPropagation());
+    document.body.appendChild(page); render(); page.show();
+    bindAssetPaneResize(page, 'infisheet-storyboard');
+    $('#storyboardEntry').classList.add('active');
+    const timer = setInterval(sync, 500);
+    page.onclose = () => { clearInterval(timer); closePopMenu(); page.remove(); renderAll(); queueSave(); $('#storyboardEntry').classList.remove('active'); $('#storyboardEntry').focus(); };
+  }
+
 
   // 「图片生成」= 一个图片节点 + 它自带的生成面板。
   // 图片节点是这一屏唯一需要的载体：提示词、参考图、工作流胶囊、生成按钮都在面板里，
