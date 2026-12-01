@@ -4492,7 +4492,8 @@ try {
   await page.waitFor(`!!document.querySelector('#assetPane .asset-cell')`, 12000);
   await new Promise((r) => setTimeout(r, 600));
 
-  const hit = (k) => page.evaluate(`[...document.querySelectorAll('#assetPane .asset-tabs button')].find((b) => b.dataset.k === '${k}').click()`);
+  const hit = (k) => page.evaluate(`document.querySelector('#assetPane [data-scope="${k === 'canvas' ? 'project' : 'all'}"]').click(); document.querySelector('#assetPane .asset-tabs [data-k="${k === 'lib' ? 'saved' : k === 'input' ? 'uploaded' : 'history'}"]').click()`);
+  await page.evaluate(`document.querySelector('#assetPane .asset-filter-toggle').click()`);
   const paneState = () => page.evaluate(`(() => {
     const p = document.querySelector('#assetPane');
     if (!p) return { missing: true };
@@ -4509,7 +4510,7 @@ try {
 
   const a0 = await paneState();
   check('点顶栏「资产」弹出抽屉：画布上的 4 张多图结果全部列出来（不是只列当前显示的那张）',
-    a0.n >= 4 && a0.count === `${a0.n} 项` && a0.badges.includes('画布')
+    a0.n >= 4 && Number.parseInt(a0.count, 10) === a0.n && a0.badges.includes('画布')
       && ['k0.svg', 'k1.svg', 'k2.svg', 'k3.svg'].every((k) => a0.names.slice(0, a0.n).includes(k)),
     JSON.stringify({ n: a0.n, count: a0.count, badges: a0.badges, names: a0.names.slice(0, 4) }));
 
@@ -4517,7 +4518,7 @@ try {
   // 这条断言专门盯那个症状：格子得是方的，且第二行必须落在第一行下面，不能压上来。
   const aGeo = await page.evaluate(`(() => {
     const r = [...document.querySelectorAll('#assetPane .asset-cell')].map((c) => c.getBoundingClientRect());
-    return { n: r.length, w: Math.round(r[0].width), h: Math.round(r[0].height), step: Math.round(r[3].top - r[0].top) };
+    return { n: r.length, w: Math.round(r[0].width), h: Math.round(r[0].height), step: Math.round((r.find((rect) => rect.top >= r[0].bottom)?.top || r[0].bottom + 8) - r[0].top) };
   })()`);
   check('资产格子是正方形，且第二行整行落在第一行之下（不重叠）',
     Math.abs(aGeo.w - aGeo.h) <= 2 && aGeo.step >= aGeo.h + 6, JSON.stringify(aGeo));
@@ -4655,15 +4656,15 @@ try {
   await hit('canvas');
   await new Promise((r) => setTimeout(r, 350));
   const aC = await paneState();
-  check('筛「画布」只剩画布上的图，且计数按筛选结果算',
-    aC.on === 'canvas' && aC.n === 4 && aC.badges.join() === '画布' && countOf(aC.count, aC.n),
+  check('筛「本项目」只剩项目内的生成素材，且计数按筛选结果算',
+    aC.on === 'history' && aC.n >= 4 && aC.badges.join() === '画布' && countOf(aC.count, aC.n),
     JSON.stringify(aC));
 
   await hit('output');
   await new Promise((r) => setTimeout(r, 350));
   const aO = await paneState();
-  check('筛「生成」不会混进画布图 / 上传图（没结果就明说是空的）',
-    aO.on === 'output' && (aO.n === 0 ? /还没有资产/.test(aO.tip || '') : aO.badges.join() === '生成'),
+  check('生成历史合并项目内与项目外产物，不混入上传图',
+    aO.on === 'history' && (aO.n === 0 ? /还没有资产/.test(aO.tip || '') : aO.badges.every((badge) => ['生成', '画布'].includes(badge))),
     JSON.stringify({ n: aO.n, badges: aO.badges, tip: aO.tip }));
 
   await hit('all');

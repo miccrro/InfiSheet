@@ -52,13 +52,34 @@
 }
 #storyboardPage .asset-grip { position: absolute; left: -3px; top: 64px; bottom: 0; width: 7px; cursor: col-resize; z-index: 3; }
 #storyboardPage .asset-grip:hover { background: var(--accent); }
-#storyboardPage .asset-dragbar { cursor: move; user-select: none; flex-shrink: 0; padding: 12px; border-bottom: 1px solid var(--line); }
+#storyboardPage .asset-dragbar { position: relative; cursor: move; user-select: none; flex-shrink: 0; padding: 12px; border-bottom: 1px solid var(--line); }
 #storyboardPage .storyboard-list { min-height: 0; overflow: auto; padding: 12px; align-content: start; }
 #storyboardPage .storyboard-empty { padding: 16px; }
+#storyboardBatchPrompts { width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 32px); box-sizing: border-box; padding: 20px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: auto; }
+#storyboardBatchPrompts::backdrop { background: #0008; }
+#storyboardBatchPrompts h2 { margin: 0 0 16px; font-size: 18px; }
+.sb-batch-input-label { display: flex; flex-direction: column; gap: 8px; }
+.sb-batch-input { width: 100%; min-height: 120px; padding: 12px; box-sizing: border-box; resize: vertical; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.sb-batch-create-label { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.sb-batch-summary { color: var(--dim); font-size: 12px; }
+.sb-batch-preview { margin: 12px 0; padding: 0; max-height: 240px; overflow: auto; list-style: none; }
+.sb-batch-preview li { border-top: 1px solid var(--line); padding: 8px 0; }
+.sb-batch-preview strong { font-size: 12px; color: var(--dim); }
+.sb-batch-preview p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#storyboardBatchPrompts footer { display: flex; justify-content: flex-end; gap: 8px; }
+.storyboard-global { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.storyboard-global-description { display: flex; flex-direction: column; flex: 1; min-width: 120px; gap: 4px; }
+.storyboard-global-description span { font-size: 12px; color: var(--dim); }
+.storyboard-global-image { width: 56px; height: 56px; border-radius: 8px; object-fit: contain; background: var(--panel-2); cursor: zoom-in; }
+.storyboard-global-image[hidden], .storyboard-global button[hidden], .storyboard-global-status:empty { display: none; }
 #storyboardPage header, .storyboard-shot-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #storyboardPage header { justify-content: space-between; }
-#storyboardPage header > div:last-child { display: flex; gap: 8px; }
-#storyboardPage h1 { font-size: 18px; margin: 0 0 4px; }
+#storyboardPage .storyboard-header-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+#storyboardPage .storyboard-window-actions { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; }
+#storyboardPage .storyboard-window-actions button { height: 28px; min-width: 28px; padding: 4px 8px; }
+#storyboardPage .storyboard-window-actions [data-sb="close"] { display: grid; place-items: center; box-sizing: border-box; width: 28px; height: 28px; min-width: 28px; aspect-ratio: 1; flex: 0 0 28px; padding: 0; }
+#storyboardPage .storyboard-window-actions [data-sb="close"] svg { display: block; width: 16px; height: 16px; margin: 0; }
+#storyboardPage h1 { font-size: 18px; margin: 0 0 4px; padding-right: 96px; }
 #storyboardPage header p, .storyboard-empty, .storyboard-status { color: var(--dim); margin: 0; }
 .storyboard-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .storyboard-shot { min-width: 0; display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: start; gap: 8px 12px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -588,6 +609,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 #addMenu .am-item:hover .am-ico, #addMenu .am-item:focus-visible .am-ico { color: var(--accent); }
 
 /* ---------- 节点 ---------- */
+.smart-guide { position: absolute; background: repeating-linear-gradient(var(--guide-direction, to right), #62d5f2 0 calc(8px * var(--gp-k, 1)), transparent calc(8px * var(--gp-k, 1)) calc(12px * var(--gp-k, 1))); pointer-events: none; z-index: 100; }
+.smart-guide-x { --guide-direction: to bottom; }
+.smart-guide[hidden] { display: none; }
 .node {
   position: absolute; background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
@@ -1061,15 +1085,31 @@ body.single-sel .node.selected .gen-panel { display: block; }
   background: #000; border-radius: 8px; overflow: hidden; cursor: default;
 }
 #lightboxVideoWrap video { display: block; max-width: 100%; max-height: 92vh; border-radius: 8px; }
+#lightboxVideoControls {
+  position: absolute; inset: auto 12px 12px; display: flex; align-items: center; gap: 10px;
+  box-sizing: border-box; padding: 0; background: transparent; color: #fff;
+  border: 0; text-shadow: 0 1px 3px #000;
+}
 #lightboxVideoToggle {
-  position: absolute; left: 12px; bottom: 16px; width: 34px; height: 30px;
-  border: 0; background: transparent; color: #fff; cursor: pointer; text-shadow: 0 1px 4px #000;
+  display: grid; place-items: center; width: 32px; height: 32px; flex: 0 0 32px; padding: 0;
+  border: 0; background: transparent; color: #fff; cursor: pointer; filter: drop-shadow(0 1px 2px #0008);
 }
+#lightboxVideoToggle:hover { background: #ffffff26; }
+#lightboxVideoToggle svg { display: block; width: 18px; height: 18px; }
 #lightboxVideoSeek {
-  position: absolute; left: 54px; right: 94px; bottom: 26px; width: calc(100% - 154px);
-  height: 4px; accent-color: #fff; cursor: pointer;
+  appearance: none; -webkit-appearance: none; flex: 1; min-width: 24px; width: 0; height: 20px;
+  margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer;
 }
-#lightboxVideoTime { position: absolute; left: 48px; bottom: 14px; color: #fff; font: 11px Arial, sans-serif; text-shadow: 0 1px 4px #000; pointer-events: none; }
+#lightboxVideoSeek::-webkit-slider-runnable-track { height: 3px; border-radius: 3px; background: linear-gradient(to right, #fff var(--played, 0%), #ffffff50 var(--played, 0%)); }
+#lightboxVideoSeek::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 10px; height: 10px; margin-top: -3.5px; border-radius: 50%; border: 0; background: #fff; }
+#lightboxVideoSeek::-moz-range-track { height: 3px; border-radius: 3px; background: #ffffff50; }
+#lightboxVideoSeek::-moz-range-progress { height: 3px; background: #fff; }
+#lightboxVideoSeek::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 50%; background: #fff; }
+#lightboxVideoTime { flex: 0 0 auto; color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+@media (max-width: 520px) {
+  #lightboxVideoControls { inset: auto 8px 8px; gap: 6px; }
+  #lightboxVideoTime { font-size: 11px; }
+}
 #lightbox.has-info .lb-next { right: calc(var(--lbi-w) + 22px); }
 #lightbox.has-info .lb-count { left: calc((100vw - var(--lbi-w)) / 2); }
 
@@ -2789,7 +2829,34 @@ body[data-density="compact"] #bar .icon .caret { display: none; }
 /* 连线 / 端口：canvas-edge / handle */
 #links path { stroke: #86909c; stroke-width: 1; }
 #links path:hover { stroke: #c0c8d0; }
-#links .link-line.sel, #links path.sel { stroke: #e0e4e8; stroke-width: 2; }
+/* 默认就是一根白线；活跃时才换成渐变（--link-grad 由 renderLinks 只给活跃线写）。
+   sel = 连线自己被选中，near = 只是两端节点被选中（细一点，别抢主次）。 */
+#links .link-line { stroke: rgba(255, 255, 255, 0.62); }
+#links .link-line.near { stroke: var(--link-grad, #e0e4e8); stroke-width: 1.6; }
+#links .link-line.sel, #links path.sel { stroke: var(--link-grad, #e0e4e8); stroke-width: 2; }
+/* 流体光带：只在选中连线时存在（renderLinks 里按 sel 生成）。
+   dash 长度按 --gp-k（=1/画布缩放）折算成屏幕像素：光带在屏幕上是固定长短，
+   短路不会被百分比压成看不见的一小点，缩放时粗长也不变。
+   晕/芯两层 + blur 做羽化——硬边高光看着像一根白棍在爬，羽化后才是「光在流」。 */
+#links .link-flow {
+  stroke: #8fe8ff; stroke-width: 3.2; stroke-linecap: round;
+  stroke-dasharray: calc(32px * var(--gp-k, 1)) calc(88px * var(--gp-k, 1));
+  opacity: 0.85;
+  filter: blur(1.6px);
+  pointer-events: none;
+  animation: link-fluid 2.4s linear infinite;
+}
+#links .link-flow-glow {
+  stroke-width: 9; opacity: 0.34; filter: blur(6px);
+}
+/* 只连着选中节点的线：单层、淡一点，多条同时亮起时不至于铺满画布 */
+#links .link-flow-soft { stroke-width: 2.6; opacity: 0.55; filter: blur(1.4px); }
+/* 一个 dash 周期 = 32 + 88 = 120，走完正好接上，循环处不跳 */
+@keyframes link-fluid {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: calc(-120px * var(--gp-k, 1)); }
+}
+body.dragging #links .link-flow { animation: none; }   /* 拖动时每帧重建，动画重启会闪，停掉更稳 */
 .port { background: #1e1e1ee6; border-width: 1px; box-shadow: 0 0 0 3px #1a1a1a; }
 .port::after { color: #ffffffb3; }
 .port:hover { border-color: #fff; }
@@ -2877,6 +2944,8 @@ body[data-density="compact"] #bar .icon .caret { display: none; }
 button.primary { border-radius: 999px; }
 .chip.icon-only { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; }
 .chip.icon-only .oi { width: 15px; height: 15px; }
+/* 扩写进行中：图标换成 ×（再点一下取消），用强调色把它和普通图标分开 */
+.chip.icon-only.gen-prompt-expand.busy { color: var(--accent); }
 .chip .oi { width: 14px; height: 14px; }
 
 /* 生成器底栏：工作流 + 画幅 + 尺寸 + 张数 收进同一行 */
@@ -2897,7 +2966,7 @@ button.primary { border-radius: 999px; }
    它们都是 6~8px 的圆角矩形，不是胶囊，也必须在这条链里排除，否则写了也盖不住。
    底栏的 .dock-btn 也是：它现在是「图标 + 文字」的宽按钮，要的是 10px 圆角矩形，
    做成 999px 会变成一颗药丸。 */
-button:not(#newCanvas):not(.cap-btn):not(.quick-card):not(.recent-card):not(.pm):not(.proj-card):not(.swatch):not(.dot-i):not(.go-ratio):not(.go-opt):not(.tab):not(.sp-cell):not(.sp-x):not(.chip):not(.gen-run):not(.of-btn):not(.wf-del):not(.wf-check):not(.wf-share):not(.wf-star):not(.dock-orb):not(.pc-more):not(.cover-cell):not(.it-btn):not(.tcp-swatch):not(.tcp-reset):not(.tf-done):not(.tpp-btn):not(.icon-pick):not(.wf-ico-btn):not(.dock-btn):not(.rb-btn):not(.pc-check):not(.sm-tool):not(.sm-btn):not(.storyboard-preview):not(.storyboard-options) {
+button:not(#newCanvas):not(.cap-btn):not(.quick-card):not(.recent-card):not(.pm):not(.proj-card):not(.swatch):not(.dot-i):not(.go-ratio):not(.go-opt):not(.tab):not(.sp-cell):not(.sp-x):not(.chip):not(.gen-run):not(.of-btn):not(.wf-del):not(.wf-check):not(.wf-share):not(.wf-star):not(.dock-orb):not(.pc-more):not(.cover-cell):not(.it-btn):not(.tcp-swatch):not(.tcp-reset):not(.tf-done):not(.tpp-btn):not(.icon-pick):not(.wf-ico-btn):not(.dock-btn):not(.rb-btn):not(.pc-check):not(.sm-tool):not(.sm-btn):not(.storyboard-preview):not(.storyboard-options):not(.asset-add):not(.asset-detail) {
   border-radius: 999px;
 }
 #viewTools .vt.zoom { border-radius: 999px; }
@@ -3189,12 +3258,13 @@ button.primary:hover,
    ========================================================= */
 #assetPane {
   position: fixed; top: 72px; right: var(--workspace-edge); z-index: 62;
+  width: max-content;
   pointer-events: none;
 }
 #assetPane .asset-pane {
   pointer-events: auto;
   position: relative;
-  width: 392px; max-width: min(92vw, calc(100vw - 32px)); height: min(820px, calc(100vh - 96px));
+  width: 720px; max-width: min(92vw, calc(100vw - 32px)); height: min(820px, calc(100vh - 96px));
   display: flex; flex-direction: column;
   background: color-mix(in srgb, var(--panel) 96%, transparent); border: 1px solid var(--line); border-radius: 12px;
   box-shadow: 0 14px 42px rgba(0, 0, 0, 0.42); overflow: hidden;
@@ -3249,13 +3319,24 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 #assetPane .asset-q:focus { outline: none; border-color: var(--accent); }
 #assetPane .asset-row { display: flex; align-items: center; gap: 6px; }
 #assetPane .asset-row .asset-q { flex: 1; min-width: 0; }
-#assetPane .asset-tabs { display: flex; gap: 5px; }
+#assetPane .asset-tabs { display: flex; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 #assetPane .asset-tabs button, #assetPane .asset-pick {
   border: 1px solid var(--line); background: var(--panel-2); color: var(--dim);
   border-radius: 999px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
 }
-#assetPane .asset-tabs button { flex: 1 1 0; min-width: 0; padding: 4px 0; text-align: center; }
-#assetPane .asset-tabs button.on { color: #0d0d0d; background: var(--accent); border-color: var(--accent); }
+#assetPane .asset-tabs button { position: relative; flex: 1 1 0; min-width: 0; padding: 16px 0; text-align: center; background: transparent; border: 0; color: var(--dim); font-size: 13px; }
+#assetPane .asset-tabs button.on { color: var(--text); background: transparent; }
+#assetPane .asset-tabs button.on::after { content: ''; position: absolute; bottom: 0; left: calc(50% - 28px); width: 56px; height: 2px; background: var(--text); }
+#assetPane .asset-scope-row { display: flex; align-items: center; gap: 8px; }
+#assetPane .asset-scope-row button { border: 0; background: transparent; color: var(--dim); padding: 4px; }
+#assetPane .asset-scope-row button.on { color: var(--text); font-weight: 600; }
+#assetPane .asset-filter-toggle { margin-left: auto; width: 28px; height: 28px; display: grid; place-items: center; }
+#assetPane .asset-expand { display: flex; align-items: center; gap: 4px; }
+#assetPane .asset-scope-row svg { width: 16px; height: 16px; }
+#assetPane .asset-filter-panel { display: grid; gap: 10px; }
+#assetPane .asset-filter-panel[hidden] { display: none; }
+#assetPane .asset-kind { min-width: 0; max-width: 110px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
+#assetPane .asset-location summary { cursor: pointer; padding: 6px 12px; color: var(--dim); font-size: 11px; }
 #assetPane .asset-pick { flex: 0 0 auto; }
 #assetPane .asset-controls { display: flex; align-items: center; gap: 10px; min-width: 0; }
 /* 「选择」是开关，不是一次性动作：开着的时候整格变浅、点击改判勾选。
@@ -3293,12 +3374,13 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
   position: relative;                 /* 框选框按它定位 */
   flex: 1; min-height: 0; overflow-y: auto;
   padding: 12px;
-  /* auto-fill：拉宽抽屉就多排几列，而不是把三列拉得更大。
-     104px 是「缩略图还看得清、一行放得下三张」的下限。 */
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px;
+  /* 窄面板也能放下两列，拉宽后再增加列数。 */
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr)); gap: 12px;
   align-content: start;
   overscroll-behavior: contain;
 }
+#assetPane .asset-grid .asset-date { grid-column: 1 / -1; margin: 16px 0 0; font-size: 12px; font-weight: 600; color: var(--dim); }
+#assetPane .asset-grid .asset-date:first-child { margin-top: 0; }
 /* 框选时别让拖拽选中文字 / 拖起图片影子 */
 #assetPane .asset-grid.marquee-on { user-select: none; }
 #assetPane .asset-grid.marquee-on .asset-cell { pointer-events: none; }
@@ -3310,12 +3392,12 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 }
 #assetPane .asset-cell {
   position: relative; display: block; height: 0; padding: 0 0 100%;
-  border: 1px solid var(--line); border-radius: 9px;
+  border: 1px solid var(--line); border-radius: 12px;
   background: #141414; overflow: hidden; cursor: grab;
   /* 屏幕外的格子跳过渲染：几百张图的时候，这一条比什么都管用。
      contain-intrinsic-size 给个占位高度，滚动条不会因为「还没算」而跳。 */
   content-visibility: auto;
-  contain-intrinsic-size: 118px;
+  contain-intrinsic-size: 160px;
 }
 #assetPane .asset-cell:hover { border-color: var(--accent); }
 #assetPane .asset-cell:active { cursor: grabbing; }
@@ -3335,7 +3417,7 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
   position: absolute; inset: 0; display: block;
   width: 100%; height: 100%; object-fit: cover; background: #000;
 }
-#assetPane .asset-cell.video .asset-name { bottom: 34px; }
+#assetPane .asset-cell.video .asset-name { bottom: 0; }
 #assetPane .asset-cell .asset-name {
   position: absolute; inset: auto 0 0 0; padding: 12px 6px 4px;
   font-size: 10px; color: #e9e9e9; text-align: left;
@@ -3359,14 +3441,6 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
   color: #fff; font-size: 0; line-height: 0; letter-spacing: 0; text-align: center; white-space: normal;
   opacity: 0; transition: opacity 0.15s, background 0.15s;
 }
-#assetPane .asset-cell .asset-detail {
-  position: absolute; top: 4px; right: 30px; height: 22px; padding: 0 7px;
-  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 7px;
-  background: rgba(18, 18, 18, 0.84); color: #fff; font: inherit; font-size: 10px;
-  cursor: pointer; opacity: 0; transition: opacity 0.15s, background 0.15s;
-}
-#assetPane .asset-cell:hover .asset-detail { opacity: 1; }
-#assetPane .asset-cell .asset-detail:hover { background: var(--accent); border-color: var(--accent); color: #0d0d0d; }
 #assetPane .asset-cell .asset-add::before,
 #assetPane .asset-cell .asset-add::after {
   content: ""; position: absolute; top: 50%; left: 50%;
@@ -3380,6 +3454,19 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 #assetPane .asset-cell .asset-rn { right: 30px; font-size: 11px; }
 #assetPane .asset-cell .asset-rn::before,
 #assetPane .asset-cell .asset-rn::after { content: none; }
+#assetPane .asset-cell .asset-cell-actions {
+  position: absolute; inset: 6px 6px auto auto; height: 24px; display: flex; align-items: center;
+  gap: 4px; padding: 0; opacity: 0; pointer-events: none; transition: opacity 0.15s;
+}
+#assetPane .asset-cell:hover .asset-cell-actions,
+#assetPane .asset-cell:focus-within .asset-cell-actions { opacity: 1; pointer-events: auto; }
+#assetPane .asset-cell .asset-cell-actions .asset-add {
+  position: relative; inset: auto; width: 24px; height: 24px; aspect-ratio: 1;
+  display: grid; place-items: center; box-sizing: border-box; padding: 0; border-radius: 6px; opacity: 1; flex: 0 0 24px;
+}
+#assetPane .asset-cell .asset-cell-actions button svg { display: block; width: 16px; height: 16px; margin: 0; --oi-stroke: 1.9; }
+#assetPane .asset-cell .asset-cell-actions .asset-add::before,
+#assetPane .asset-cell .asset-cell-actions .asset-add::after { content: none; }
 /* 勾选框只在多选态出现，并且顶掉左上角的来源徽章——那个位置只容得下一个东西 */
 #assetPane .asset-cell .asset-tick {
   position: absolute; top: 5px; left: 5px; width: 16px; height: 16px;
@@ -3388,8 +3475,7 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
   font-size: 11px; line-height: 1; color: #0d0d0d;
 }
 #assetPane .asset-cell.pick .asset-tick { display: grid; }
-#assetPane .asset-cell.pick .asset-badge, #assetPane .asset-cell.pick .asset-add,
-#assetPane .asset-cell.pick .asset-detail { display: none; }
+#assetPane .asset-cell.pick .asset-badge, #assetPane .asset-cell.pick .asset-add { display: none; }
 #assetPane .asset-cell.on .asset-tick { background: var(--accent); border-color: var(--accent); }
 #assetPane .asset-cell.on .asset-tick::after { content: '✓'; }
 
@@ -3447,6 +3533,8 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
   font: inherit; font-size: 11px;
 }
 #assetPane .asset-path-in:focus { outline: none; border-color: var(--accent); }
+#assetPane .asset-path.editing { flex-wrap: wrap; }
+#assetPane .asset-path.editing .asset-path-in { flex-basis: 100%; }
 /* 多选态下把路径行收起来：动作条要占两行，再留着它宫格就只剩三行了 */
 #assetPane .asset-foot.picking .asset-path { display: none; }
 #assetPane .asset-hint {
@@ -3485,7 +3573,7 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
    顶到 chip 外面——量出来按钮右边缘比视口还宽 10px，等于这个入口被裁掉、点不到。
    所以：只让文字这一段收缩并省略，按钮永远 flex:0 0 auto 留在可视区里。 */
 #statusChip #healthText { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#statusChip #saveState { flex: 0 0 auto; }
+#statusChip #saveState { flex: 0 0 80px; width: 80px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #statusChip .chip-sep, #statusChip .dot { flex: 0 0 auto; }
 #statusChip #queueBtn { flex: 0 0 auto; }
 #statusChip .chip-btn.on { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.22); color: #fff; }

@@ -1458,7 +1458,7 @@ def list_assets(limit: int = 400, force: bool = False) -> dict:
     items: list[dict] = []
     seen: set = set()
 
-    def push(*, source: str, filename: str, subfolder: str, atype: str, kind: str) -> None:
+    def push(*, source: str, filename: str, subfolder: str, atype: str, kind: str, mtime: float) -> None:
         name = str(filename or "")
         if not name or not name.lower().endswith(ASSET_MEDIA_EXT):
             return
@@ -1472,6 +1472,7 @@ def list_assets(limit: int = 400, force: bool = False) -> dict:
             "type": atype,
             "kind": kind,
             "source": source,                       # output=生成结果 / input=上传素材
+            "mtime": mtime,
             "url": "/api/view?" + urllib.parse.urlencode(
                 {"filename": name, "subfolder": subfolder, "type": atype}),
         })
@@ -1482,12 +1483,17 @@ def list_assets(limit: int = 400, force: bool = False) -> dict:
     for _prompt_id, entry in entries:
         if not isinstance(entry, dict):
             continue
+        messages = (entry.get("status") or {}).get("messages") or []
+        mtime = max((message[1]["timestamp"] for message in messages
+                     if isinstance(message, (list, tuple)) and len(message) > 1
+                     and isinstance(message[1], dict)
+                     and isinstance(message[1].get("timestamp"), (int, float))), default=0)
         for art in collect_artifacts(entry):
             if art.get("kind") not in ("image", "video"):
                 continue
             push(source="output", filename=art.get("filename"),
                  subfolder=art.get("subfolder") or "", atype=art.get("type") or "output",
-                 kind=art["kind"])
+                 kind=art["kind"], mtime=mtime)
         prompt = entry.get("prompt")
         graph = prompt[2] if isinstance(prompt, list) and len(prompt) > 2 and isinstance(prompt[2], dict) else None
         for node in (graph or {}).values():
@@ -1495,7 +1501,7 @@ def list_assets(limit: int = 400, force: bool = False) -> dict:
                 continue
             name = (node.get("inputs") or {}).get("image")
             if isinstance(name, str):
-                push(source="input", filename=name, subfolder="", atype="input", kind="image")
+                push(source="input", filename=name, subfolder="", atype="input", kind="image", mtime=mtime)
 
     ASSET_CACHE = {"at": now, "limit": limit, "items": items, "comfy": True, "error": None}
     return _assets_with_lib(items, limit, cached=False, comfy=True, error=None)
@@ -2072,6 +2078,7 @@ def _assets_with_lib(items: list[dict], limit: int, *, cached: bool,
         p = comfy_file_path(lib, it.get("source", ""), it.get("subfolder", ""), it.get("filename", ""))
         out.append({**it, "key": key, "group": meta.get("group") or "",
                     "hidden": bool(meta.get("hidden")), "onDisk": bool(p and p.is_file())})
+    out.sort(key=lambda item: item.get("mtime") or 0, reverse=True)
     return {"ok": True, "items": out[:limit], "groups": lib["groups"] + implicit,
             "meta": lib["items"], "root": str(root), "rootDefault": not lib.get("root"),
             "comfyDir": lib.get("comfyDir") or "",
@@ -3529,6 +3536,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, blob, mime,
                               {"Cache-Control": "public, max-age=31536000, immutable"})
 
+        if path == "/api/assets/projects":
+            return self.json_out({"ok": True, "items": project_assets()})
         if path == "/api/assets":
             try:
                 limit = int((query.get("limit") or ["400"])[0] or 400)
@@ -3632,6 +3641,23 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 —— 网络层失败：502 比 500 更说得清
                 return self.fail(str(exc), 502)
             return self._send(200, blob, ctype, {"Cache-Control": "no-store"})
+
+        if path == "/api/assets/download":
+            payload = self.read_json() or {}
+            try:
+                blob = asset_download_zip(payload.get("items"))
+            except (ValueError, OSError, ConnectionError) as exc:
+                return self.fail(f"打包失败：{exc}", 400)
+            return self._send(200, blob, "application/zip", {
+                "Content-Disposition": 'attachment; filename="assets.zip"', "Cache-Control": "no-store"})
+
+        if path == "/api/assets/choose-directory":
+            payload = self.read_json() or {}
+            try:
+                selected = choose_asset_directory(str(payload.get("path") or ""))
+                return self.json_out({"ok": True, "path": selected})
+            except (OSError, subprocess.SubprocessError, ValueError):
+                return self.fail("无法打开文件夹选择窗口，请手动输入路径", 500)
 
         # 资产库的分组 / 归属 / 移除。一个入口靠 op 分发，见 asset_lib_apply()
         if path == "/api/assets/lib":
@@ -4212,6 +4238,124 @@ def ensure_legacy_project() -> None:
         mark.write_text("1", encoding="utf-8")
     except Exception:  # noqa: BLE001 —— 标记写不进去，下次启动再试
         pass                                     # 写不了标记就下次再试，不影响本次结果
+
+
+def asset_download_zip(items: list) -> bytes:
+    if not isinstance(items, list) or not items or len(items) > ASSET_LIB_MAX_KEYS:
+        raise ValueError(f"请选择 1 至 {ASSET_LIB_MAX_KEYS} 个素材")
+    buf = io.BytesIO()
+    names = set()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as archive:
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("素材格式错误")
+            url = str(item.get("url") or "")
+            name = _safe_asset_name(item.get("filename") or "素材.png")
+            original, index = name, 2
+            while name.casefold() in names:
+                name = f"{Path(original).stem} ({index}){Path(original).suffix}"
+                index += 1
+            names.add(name.casefold())
+            if url.startswith("data:"):
+                if not url.startswith(("data:image/", "data:video/")) or ";base64," not in url:
+                    raise ValueError("素材数据格式错误")
+                raw = base64.b64decode(url.split(",", 1)[1], validate=True)
+            elif url.startswith("/api/edit-image?"):
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+                result = edit_image_bytes((query.get("h") or [""])[0])
+                if result is None:
+                    raise ValueError(f"素材不存在：{name}")
+                raw = result[0]
+            else:
+                raw, _ = thumb_source_bytes(url)
+            archive.writestr(name, raw)
+    return buf.getvalue()
+
+
+def choose_asset_directory(initial: str = "") -> str:
+    # Tk 的窗口需要自己的主线程，独立进程避免阻塞 HTTP 服务或留下隐藏窗口。
+    script = """
+import json, sys
+import tkinter as tk
+from tkinter import filedialog
+root = tk.Tk()
+root.withdraw()
+root.attributes('-topmost', True)
+try:
+    selected = filedialog.askdirectory(parent=root, title='选择文件夹', initialdir=sys.argv[1] or None)
+    print(json.dumps(selected, ensure_ascii=True))
+finally:
+    root.destroy()
+"""
+    result = subprocess.run([sys.executable, "-c", script, initial], capture_output=True,
+                            text=True, timeout=300, check=True)
+    return json.loads(result.stdout)
+
+
+def project_assets() -> list[dict]:
+    """Read media from all saved projects, including storyboard and generation history."""
+    ensure_legacy_project()
+    out = []
+    for file in projects_dir().glob("*.json"):
+        if not PROJECT_ID_RE.fullmatch(file.stem):
+            continue
+        try:
+            canvas = json.loads(file.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(canvas, dict):
+            continue
+        by_url = {}
+
+        # 这三个都通过默认参数绑死本轮循环的值：push 是在循环体里定义的，
+        # 直接闭包引用循环变量会被 ruff 判 B023，将来改成延迟调用时也会抓到下一个项目。
+        def push(media, node, timestamp=0, *, by_url=by_url, canvas=canvas, file=file):
+            if not isinstance(media, dict):
+                return
+            url = media.get("url")
+            name = media.get("filename") or node.get("filename") or node.get("title") or "素材"
+            kind = media.get("kind") or ("video" if node.get("type") == "video" else asset_kind(name))
+            if not url and media.get("filename"):
+                url = "/api/view?" + urllib.parse.urlencode({
+                    "filename": media["filename"],
+                    "subfolder": media.get("subfolder") or "",
+                    "type": media.get("type") or "output",
+                })
+            if not isinstance(url, str) or not url or kind not in ("image", "video"):
+                return
+            stamp = media.get("mtime") or timestamp or 0
+            if not isinstance(stamp, (int, float)):
+                stamp = 0
+            previous = by_url.get(url)
+            if previous and previous["mtime"] >= stamp:
+                return
+            by_url[url] = {"url": url, "filename": name, "kind": kind, "source": "canvas",
+                           "projectId": file.stem, "projectName": canvas.get("name") or file.stem,
+                           "node": node.get("id"), "mtime": stamp,
+                           "origin": "input" if node.get("mediaUpdatedAt") else "output",
+                           "key": f"canvas:{file.stem}:{hashlib.sha256(url.encode()).hexdigest()[:16]}"}
+
+        nodes = list(canvas.get("nodes") or []) + list(canvas.get("storyboard") or [])
+        if isinstance(canvas.get("storyboardReference"), dict):
+            nodes.append(canvas["storyboardReference"])
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            gen = node.get("gen") or {}
+            if not isinstance(gen, dict):
+                gen = {}
+            timestamp = node.get("mediaUpdatedAt") or 0
+            for media in list(node.get("artifacts") or []) + list(gen.get("gallery") or []):
+                push(media, node, timestamp)
+            if node.get("type") == "image" and node.get("dataURL"):
+                push({"url": node["dataURL"]}, node, timestamp)
+            for run in gen.get("runs") or []:
+                if isinstance(run, dict):
+                    for media in run.get("items") or []:
+                        push(media, node, run.get("at") or 0)
+        out.extend(by_url.values())
+    out.sort(key=lambda item: item["mtime"], reverse=True)
+    return out
 
 
 def list_projects() -> list[dict]:

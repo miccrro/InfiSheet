@@ -10,10 +10,12 @@
   const nodesEl = $('#nodes');
   const linksEl = $('#links');
   const STORE_KEY = 'infisheet-v2';
+  const MEDIA_NODE_SCALE = 0.7;
 
   const state = {
     nodes: [],
     storyboard: [],
+    storyboardReference: null,
     links: [],
     view: { x: 80, y: 60, k: 1 },
     seq: 1,
@@ -405,6 +407,8 @@
       const width = media?.videoWidth || media?.naturalWidth;
       const height = media?.videoHeight || media?.naturalHeight;
       if (width && height) fitGenerationMedia(n, nodeEl, frame, width, height);
+      const dimensions = nodeEl.querySelector('.n-dim');
+      if (dimensions && media?.videoWidth && media?.videoHeight) dimensions.textContent = `${media.videoWidth} × ${media.videoHeight}`;
       reindexNodePorts(n.id);
       renderLinks();
     }
@@ -465,9 +469,9 @@
     // 图标和右侧药丸不参与，只有 .n-name 这一截可编辑。
     const nameEl = title.querySelector('.n-name');
     nameEl.ondblclick = (ev) => { ev.stopPropagation(); startRenameNode(nameEl, n); };
-    // 图片节点：像素尺寸和名字放同一行（以前它浮在图片右上角，正好压在画面内容上）
+    // 图片与视频共用尺寸信息和生成面板开关。
     let dimEl = null;
-    if (n.type === 'image') {
+    if (n.type === 'image' || n.type === 'video') {
       dimEl = document.createElement('span');
       dimEl.className = 'n-dim';
       title.appendChild(dimEl);
@@ -494,7 +498,7 @@
       }
       // 这张图有遮罩就挂一颗药丸：不点开也能知道「它带着一块要重绘的区域」。
       // 遮罩按图片身份存，切 gallery 换一张时药丸跟着变（没涂过的那张不显示）。
-      const mdoc = maskDocOf(n);
+      const mdoc = n.type === 'image' ? maskDocOf(n) : null;
       if (mdoc && mdoc.strokes && mdoc.strokes.length) {
         const pill = document.createElement('button');
         pill.type = 'button';
@@ -827,7 +831,7 @@
       card.appendChild(imgOut);
     } else if (n.type === 'video') {
       body.appendChild(buildVideoBody(n));
-      el.appendChild(buildVideoGenPanel(n));
+      if (!n.plain) el.appendChild(buildVideoGenPanel(n));
       const videoIn = makeTypedPort(n, 'in', 'any', linkedInputs.has('in'), '接文本作为提示词、图片作为首帧，或接收工作流视频结果');
       videoIn.onpointerdown = (ev) => { ev.stopPropagation(); startPortDrag(ev, n.id, 'in'); };
       card.appendChild(videoIn);
@@ -2102,6 +2106,9 @@
       seen.add(node.id);
       out.push({ node, via });
     };
+    if (state.storyboard.includes(n) || Number.isFinite(n.storyboardOrder)) {
+      push(state.storyboardReference, 'storyboard');
+    }
     const into = state.links.filter((l) => l.to === n.id && l.toKey === 'in')
       .map((l) => getNode(l.from)).filter(Boolean);
     into.filter((x) => x.type === 'image').forEach((x) => push(x, 'link'));
@@ -2164,7 +2171,7 @@
       .trim();
   }
 
-  const REF_VIA_LABEL = { link: '连线', text: '经文本节点', at: '@ 引用' };
+  const REF_VIA_LABEL = { link: '连线', text: '经文本节点', at: '@ 引用', storyboard: '全局参考图' };
 
   let referencePreview = null;
 
@@ -3594,6 +3601,19 @@
     // 图标与名字分成两个 span：paintStyleChip 要把左边那颗换成风格的缩略图
     styleBtn.innerHTML = `<span class="gs-ico">${ICON.palette}</span><span class="gs-name">风格</span>`;
     paintStyleChip(styleBtn, g.style);
+    // 扩写：把当前提示词交给「文本扩写」工作流，结果直接替换提示词。
+    // 底栏那一行已经挤了工作流 / 画幅 / 清空 / 风格 / 生成，这里只放图标。
+    const expandPromptChip = document.createElement('button');
+    expandPromptChip.type = 'button';
+    expandPromptChip.className = 'chip icon-only gen-prompt-expand';
+    expandPromptChip.innerHTML = icon('magic');
+    expandPromptChip.addEventListener('pointerdown', (ev) => ev.preventDefault());
+    expandPromptChip.onclick = (ev) => {
+      ev.stopPropagation();
+      expandImagePrompt(n, expandPromptChip, panel.querySelector('.gen-prompt'));
+    };
+    paintPromptExpand(expandPromptChip, !!n.promptExpand);
+    actions.appendChild(expandPromptChip);
     // 展开：不再「把面板加宽 60px」（那点宽度解决不了长提示词），改成单开一块放大的编辑区
     const expand = document.createElement('button');
     expand.className = 'chip icon-only gen-expand';
@@ -4026,8 +4046,11 @@
         const name = await (upscaleFlow ? ensureUploaded(r.node) : ensureRefUploaded(r.node));
         if (canceled()) return;
         if (name) picked.push({ node: r.node, name, label: labelOf(r.node) });
-      } catch {
+      } catch (err) {
         if (canceled()) return;
+        if (r.via === 'storyboard') {
+          bail(); g.status = `全局参考图上传失败：${err.message}`; refreshGenPanel(n); return;
+        }
         // 这张传不上去就跳过，别把整次生成拖垮。
       }
     }
@@ -4129,7 +4152,12 @@
       // 工作流能吃几张图（Qwen 编辑流是 images.image_1..16）就用几张；一张都不吃就退回纯文本，
       // 这时提示词里的 @ 引用照样摘掉——不能给模型指一张它根本没拿到的图。
       const cap = refCapacity(a);
-      const use = cap > 0 ? picked.slice(0, cap) : [];
+      const globalRef = refs.find((ref) => ref.via === 'storyboard');
+      if (globalRef && !cap) throw new Error('当前工作流没有图片输入，无法使用全局参考图，请选择图生图或图像编辑工作流');
+      const orderedRefs = globalRef
+        ? [...picked.filter((ref) => ref.node.id === globalRef.node.id), ...picked.filter((ref) => ref.node.id !== globalRef.node.id)]
+        : picked;
+      const use = cap > 0 ? orderedRefs.slice(0, cap) : [];
       let prompt = refMarks(promptText, use);   // @[甲] → 图1，和送进去的顺序一一对应
       if (!prompt) throw new Error('提示词里只有 @ 引用，没有文字');
       if (g.smartHint) prompt = `${prompt}\n【位置参考】${g.smartHint}`;
@@ -5454,7 +5482,9 @@
    * 规则必须和服务端 asset_key() 对得上：canvas:项目:节点:序号。
    */
   let assetItems = null;          // null=还没拉过；数组=已加载
-  let assetTab = 'all';           // 来源：all / lib / output / canvas / input
+  let assetTab = 'history';
+  let assetScope = 'all';
+  let assetMediaKind = 'all';
   let assetQuery = '';
   let assetGroup = 'all';         // 分组：all / none（未分组）/ <gid>
   let assetGroups = [];           // [{id,name,dir}]，服务端那份分组表
@@ -5473,8 +5503,8 @@
       assetPickCanvasDismiss = null;
     }
     const el = document.getElementById('assetPane');
-    if (el) el.remove();
-    document.querySelector('#bar [data-act="assets"]')?.classList.remove('active');
+    if (el) { el.querySelectorAll('video').forEach((video) => video.pause()); el.remove(); }
+    document.querySelector('#projectBar [data-act="assets"]')?.classList.remove('active');
     assetPaneItems = [];
   }
 
@@ -5504,7 +5534,9 @@
     const out = [];
     const seen = new Set();
     const pid = state.projectId || 'local';
-    state.nodes.forEach((n) => {
+    const generatedAt = (n, url) => Math.max(n.mediaUpdatedAt || 0, (n.gen?.runs || []).find((run) =>
+      (run.items || []).some((item) => (item.url || artifactURL(item)) === url))?.at || 0);
+    [...state.nodes, ...state.storyboard].forEach((n) => {
       if (n.type === 'video' || n.type === 'out') {
         (n.artifacts || []).filter((a) => a.kind === 'video').forEach((a, idx) => {
           const url = a.url || artifactURL(a);
@@ -5513,6 +5545,8 @@
           out.push({
             ...a, url, filename: a.filename || n.title || '画布视频', kind: 'video',
             source: 'canvas', node: n.id, key: `canvas:${pid}:${n.id}:video:${idx}`,
+            projectId: pid, origin: n.mediaUpdatedAt ? 'input' : 'output',
+            mtime: a.mtime || generatedAt(n, url),
           });
         });
         return;
@@ -5526,10 +5560,13 @@
         out.push({
           url, filename: filename || n.title || '画布图片', source: 'canvas', subfolder: '', type: '',
           node: n.id, key: `canvas:${pid}:${n.id}:${idx}`,
+          projectId: pid, origin: n.mediaUpdatedAt ? 'input' : 'output',
+          mtime: generatedAt(n, url),
         });
       };
       ((n.gen && n.gen.gallery) || []).forEach((g) => put(g.url, g.filename));
       put(n.dataURL, n.title);
+      (n.gen?.runs || []).forEach((run) => (run.items || []).forEach((item) => put(item.url || artifactURL(item), item.filename)));
     });
     return out;
   }
@@ -5546,9 +5583,40 @@
 
   async function loadAssets(force) {
     if (assetItems && !force) return assetItems;
-    const res = await api('/api/assets?limit=400' + (force ? '&refresh=1' : '')).catch(() => null);
+    const [res, projects] = await Promise.all([
+      api('/api/assets?limit=400' + (force ? '&refresh=1' : '')).catch(() => null),
+      api('/api/assets/projects'),
+    ]);
+    if (!projects.ok) throw new Error(projects.error || '读取跨项目素材失败');
     applyAssetLib(res);
-    assetItems = [...canvasAssets(), ...((res && res.items) || [])];
+    const remote = (res && res.items) || [];
+    const timesByUrl = new Map(remote.map((item) => [item.url, item.mtime || 0]));
+    const projectItems = [...canvasAssets(), ...(projects.items || []).filter((item) => item.projectId !== state.projectId)];
+    const projectsByUrl = new Map();
+    projectItems.forEach((item) => {
+      if (!projectsByUrl.has(item.url)) projectsByUrl.set(item.url, new Set());
+      projectsByUrl.get(item.url).add(item.projectId);
+    });
+    [...projectItems, ...remote].forEach((item) => {
+      const imported = assetMeta[assetKeyOf(item)]?.imported;
+      if (imported && projectsByUrl.has(item.url)) projectsByUrl.set(`/api/assets/file?path=${encodeURIComponent(imported)}`, projectsByUrl.get(item.url));
+    });
+    Object.entries(assetMeta).forEach(([key, meta]) => {
+      const project = /^canvas:([^:]+):/.exec(key)?.[1];
+      if (!project || !meta.imported) return;
+      const url = `/api/assets/file?path=${encodeURIComponent(meta.imported)}`;
+      if (!projectsByUrl.has(url)) projectsByUrl.set(url, new Set());
+      projectsByUrl.get(url).add(project);
+    });
+    const merged = new Map();
+    [...projectItems, ...remote].forEach((item) => {
+      const previous = merged.get(item.url);
+      merged.set(item.url, { ...previous, ...item,
+        mtime: Math.max(item.mtime || 0, previous?.mtime || 0, timesByUrl.get(item.url) || 0),
+        projectIds: [...(projectsByUrl.get(item.url) || [])],
+      });
+    });
+    assetItems = [...merged.values()];
     // 分组在别处被删了就别死守它，否则会卡在一个永远筛不出东西的组上
     if (assetGroup !== 'all' && assetGroup !== 'none' && !assetGroups.some((g) => g.id === assetGroup)) {
       assetGroup = 'all';
@@ -5561,14 +5629,17 @@
     return (assetItems || []).filter((it) => {
       const meta = assetMeta[assetKeyOf(it)] || {};
       if (meta.hidden) return false;              // 外部来源的「移除」：只是不再列出来
-      if (assetTab === 'video' ? it.kind !== 'video'
-        : assetTab !== 'all' && (it.kind === 'video' || it.source !== assetTab)) return false;
+      if (assetScope === 'project' && !it.projectIds?.includes(state.projectId || 'local')) return false;
+      if (assetMediaKind !== 'all' && (it.kind || 'image') !== assetMediaKind) return false;
+      if (assetTab === 'saved' ? it.source !== 'lib'
+        : assetTab === 'uploaded' ? !(it.source === 'input' || it.origin === 'input')
+          : it.source === 'lib' || it.source === 'input' || it.origin === 'input') return false;
       const g = it.group || meta.group || '';
       if (assetGroup === 'none' && g) return false;
       if (assetGroup !== 'all' && assetGroup !== 'none' && g !== assetGroup) return false;
       if (q && !String(it.filename || '').toLowerCase().includes(q)) return false;
       return true;
-    });
+    }).sort((a, b) => (Number(b.mtime) || 0) - (Number(a.mtime) || 0));
   }
 
   // 被「移除」的张数：底部那颗「已移除 N 项」就是唯一的找回入口，不显示等于删了就没了
@@ -5656,6 +5727,21 @@
   }
 
   function bindAssetPathControls(box, paintPath, reload) {
+    const directoryButton = (inp) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = '选择文件夹';
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          const res = await postJson('/api/assets/choose-directory', { path: inp.value.trim() });
+          if (!res.ok) { flash(res.error || '无法打开文件夹选择窗口'); return; }
+          if (res.path && inp.isConnected) { inp.value = res.path; inp.focus(); }
+        } catch { flash('无法打开文件夹选择窗口，请手动输入路径'); }
+        finally { button.disabled = false; }
+      };
+      return button;
+    };
     const pathRow = box.querySelector('.asset-path');
     const pathT = box.querySelector('.asset-path-t');
     const pathBtn = box.querySelector('.asset-root');
@@ -5663,6 +5749,7 @@
     const comfyT = box.querySelector('.asset-comfy-t');
     const comfyBtn = box.querySelector('.asset-comfy-btn');
     const closePathEdit = () => {
+      pathRow.classList.remove('editing');
       pathRow.innerHTML = '';
       pathRow.append(pathT, pathBtn);
       paintPath();
@@ -5682,7 +5769,8 @@
       const cancel = document.createElement('button');
       cancel.type = 'button';
       cancel.textContent = '取消';
-      pathRow.append(inp, save, cancel);
+      pathRow.classList.add('editing');
+      pathRow.append(inp, directoryButton(inp), save, cancel);
       inp.focus();
       inp.select();
       cancel.onclick = closePathEdit;
@@ -5710,6 +5798,7 @@
     // 只有删除库外的图时才用到它：ComfyUI 没有「删文件」的接口，只能按
     // <根目录>/output/子目录/文件名 拼出磁盘路径。没配就只写 hidden，绝不猜。
     const closeComfyEdit = () => {
+      comfyRow.classList.remove('editing');
       comfyRow.innerHTML = '';
       comfyRow.append(comfyT, comfyBtn);
       paintPath();
@@ -5728,7 +5817,8 @@
       const cancel = document.createElement('button');
       cancel.type = 'button';
       cancel.textContent = '取消';
-      comfyRow.append(inp, save, cancel);
+      comfyRow.classList.add('editing');
+      comfyRow.append(inp, directoryButton(inp), save, cancel);
       inp.focus();
       inp.select();
       cancel.onclick = closeComfyEdit;
@@ -5759,12 +5849,41 @@
     const grip = box.querySelector('.asset-grip');
     const dragBar = box.querySelector('.asset-dragbar');
     const resetBtn = box.querySelector('.asset-reset');
+    const expandButton = box.querySelector('.asset-expand');
+    let collapsedLayout = null;
+    const clearExpanded = () => {
+      collapsedLayout = null;
+      if (!expandButton) return;
+      expandButton.querySelector('span').textContent = '展开';
+      expandButton.setAttribute('aria-expanded', 'false');
+      expandButton.setAttribute('aria-label', '展开资产库');
+    };
     const W_MIN = 320, W_MAX = () => Math.min(1100, Math.max(W_MIN, window.innerWidth - 32));
     const applyPaneW = (w) => {
       const v = Math.round(Math.max(W_MIN, Math.min(W_MAX(), w)));
       paneEl.style.width = `${v}px`;
       return v;
     };
+    if (expandButton) {
+      clearExpanded();
+      expandButton.onclick = () => {
+        if (collapsedLayout) {
+          paneEl.style.width = collapsedLayout.width;
+          box.style.left = collapsedLayout.left;
+          box.style.top = collapsedLayout.top;
+          clearExpanded();
+        } else {
+          const rect = paneEl.getBoundingClientRect();
+          collapsedLayout = { width: paneEl.style.width, left: box.style.left, top: box.style.top };
+          applyPaneW(W_MAX());
+          const width = paneEl.getBoundingClientRect().width;
+          box.style.left = `${Math.max(16, Math.min(rect.right - width, innerWidth - width - 16))}px`;
+          expandButton.querySelector('span').textContent = '收起';
+          expandButton.setAttribute('aria-expanded', 'true');
+          expandButton.setAttribute('aria-label', '收起资产库');
+        }
+      };
+    }
     try {
       const saved = Number(localStorage.getItem(`${storagePrefix}-w`) || 0);
       if (saved) applyPaneW(saved);
@@ -5778,6 +5897,7 @@
     } catch { /* 首次打开默认停靠在右上角 */ }
     resetBtn.onclick = (ev) => {
       ev.stopPropagation();
+      clearExpanded();
       paneEl.style.width = '';
       box.style.left = '';
       box.style.top = '';
@@ -5809,17 +5929,23 @@
     grip.onpointerdown = (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      clearExpanded();
       const startW = paneEl.getBoundingClientRect().width;
+      const rightEdge = paneEl.getBoundingClientRect().right;
       const x0 = ev.clientX;
       let pendingW = startW;
       let frame = 0;
+      const resizeFromLeft = (width) => {
+        applyPaneW(Math.min(width, rightEdge));
+        box.style.left = `${Math.max(0, rightEdge - paneEl.getBoundingClientRect().width)}px`;
+      };
       document.body.classList.add('asset-resizing');
       const onMove = (e) => {
         pendingW = startW - (e.clientX - x0);
         if (frame) return;
         frame = requestAnimationFrame(() => {
           frame = 0;
-          applyPaneW(pendingW);
+          resizeFromLeft(pendingW);
         });
       };
       const onUp = (e) => {
@@ -5828,9 +5954,13 @@
         window.removeEventListener('pointercancel', onUp);
         pendingW = startW - (e.clientX - x0);
         if (frame) cancelAnimationFrame(frame);
-        applyPaneW(pendingW);
+        resizeFromLeft(pendingW);
         document.body.classList.remove('asset-resizing');
-        try { localStorage.setItem(`${storagePrefix}-w`, String(Math.round(paneEl.getBoundingClientRect().width))); } catch { /* 忽略 */ }
+        try {
+          localStorage.setItem(`${storagePrefix}-w`, String(Math.round(paneEl.getBoundingClientRect().width)));
+          const rect = box.getBoundingClientRect();
+          localStorage.setItem(`${storagePrefix}-pos`, JSON.stringify({ x: Math.round(rect.left), y: Math.round(rect.top) }));
+        } catch { /* 忽略 */ }
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
@@ -5838,6 +5968,7 @@
     };
     grip.ondblclick = (ev) => {
       ev.stopPropagation();
+      clearExpanded();
       paneEl.style.width = '';
       try { localStorage.removeItem(`${storagePrefix}-w`); } catch { /* 忽略 */ }
     };
@@ -6049,11 +6180,14 @@
         cell.draggable = true;
         const img = item.kind === 'video' ? document.createElement('video') : document.createElement('img');
         if (item.kind === 'video') {
-          img.controls = true;
+          img.controls = false;
           img.muted = true;
           img.playsInline = true;
           img.preload = 'metadata';
           img.setAttribute('aria-label', item.filename || '视频资产');
+          img.addEventListener('dblclick', (ev) => {
+            ev.preventDefault();
+          }, { capture: true });
         } else {
           img.alt = '';
           img.loading = 'lazy';
@@ -6069,23 +6203,31 @@
         const add = document.createElement('button');
         add.type = 'button';
         add.className = 'asset-add';
+        add.innerHTML = icon('plus');
         add.title = '放入画布';
         add.setAttribute('aria-label', '放入画布');
         add.onclick = (ev) => { ev.stopPropagation(); putAssetOnCanvas(item); };
-        const detail = document.createElement('button');
-        detail.type = 'button';
-        detail.className = 'asset-detail';
-        detail.textContent = '详情';
-        detail.title = '查看详情';
-        detail.setAttribute('aria-label', '查看详情');
-        detail.onclick = (ev) => {
-          ev.stopPropagation();
-          if (!assetPicking) openLightbox(item.url, assetFiltered(), rec.idx, assetImageInfo(item));
-        };
         const tick = document.createElement('span');
         tick.className = 'asset-tick';
-        cell.append(img, badge, name, detail, add, tick);
+        const cellActions = document.createElement('div'); cellActions.className = 'asset-cell-actions';
+        cellActions.append(add);
+        cell.append(img, badge, name, cellActions, tick);
+        if (item.kind === 'video') {
+          cell.addEventListener('mouseenter', () => {
+            if (assetPicking) return;
+            img.play().then(() => {
+              if (!cell.isConnected || !cell.matches(':hover') || assetPicking) img.pause();
+            }).catch(() => {});
+          });
+          cell.addEventListener('mouseleave', () => img.pause());
+        }
         const rec = { cell, img, idx: -1 };
+        cell.ondblclick = (ev) => {
+          if (assetPicking || ev.target.closest('button, input, .video-controls')) return;
+          ev.preventDefault(); ev.stopPropagation();
+          if (item.kind === 'video') img.pause();
+          openLightbox(item.url, assetFiltered(), rec.idx, assetImageInfo(item));
+        };
         cell.onclick = (ev) => {
           if (clickState.suppressClick) { clickState.suppressClick = false; return; }
           const key = assetKeyOf(item);
@@ -6115,9 +6257,11 @@
           window.setTimeout(() => { clickState.suppressClick = false; }, 0);
         };
         cell.onkeydown = (ev) => {
+          if (ev.target.closest('button, input, .video-controls')) return;
           if (ev.key !== 'Enter' && ev.key !== ' ') return;
           ev.preventDefault();
           if (assetPicking) cell.onclick({ shiftKey: false });
+          else if (ev.key === 'Enter') openLightbox(item.url, assetFiltered(), rec.idx, assetImageInfo(item));
           else setActiveAsset(assetKeyOf(item));
         };
         return rec;
@@ -6136,14 +6280,13 @@
         restoreBtn.classList.toggle('hidden', !hiddenN);
         paintPath();
 
-        grid.querySelectorAll('.asset-tip').forEach((p) => p.remove());
+        grid.querySelectorAll('.asset-tip, .asset-date').forEach((p) => p.remove());
         if (!list.length) {
           cellByKey.forEach((rec) => rec.cell.remove());
           cellByKey.clear();
           const why = assetQuery ? '没有匹配的文件'
             : curGid() ? '这个分组还是空的：回「全部」选几张，用「移动到」放进来'
-              : assetTab === 'video' ? '还没有视频资产'
-                : assetTab === 'lib' ? '库里还没有图：在「全部」里选几张，用「收进库」复制进来'
+              : assetTab === 'saved' ? '还没有保存的素材，可通过多选操作将素材收进库'
                 : hiddenN ? '这个筛选下没有图了（被移除的那些在底部能找回）'
                   : '还没有资产：生成一张图、或上传一张图就会出现在这里';
           grid.innerHTML = `<p class="asset-tip">${why}</p>`;
@@ -6154,8 +6297,16 @@
         // 复用 + 按顺序就位：cursor 走到哪儿，新格子就插到哪儿
         let cursor = grid.firstElementChild;
         const keep = new Set();
+        let previousDate = '';
         for (let i = 0; i < list.length; i++) {
           const item = list[i];
+          const date = item.mtime ? new Date(Number(item.mtime)) : null;
+          const dateLabel = date && !Number.isNaN(date.getTime())
+            ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` : '日期未知';
+          if (dateLabel !== previousDate) {
+            const heading = document.createElement('h3'); heading.className = 'asset-date'; heading.textContent = dateLabel;
+            grid.insertBefore(heading, cursor || null); previousDate = dateLabel;
+          }
           const key = assetKeyOf(item);
           keep.add(key);
           let rec = cellByKey.get(key);
@@ -6185,9 +6336,11 @@
             b.type = 'button';
             b.className = 'asset-add asset-rn';
             b.title = '改名';
-            b.textContent = '✎';
+            b.innerHTML = icon('edit');
+            b.setAttribute('aria-label', '改名');
             b.onclick = (ev) => { ev.stopPropagation(); renameAsset(item); };
-            rec.cell.append(b);
+            const actions = rec.cell.querySelector('.asset-cell-actions');
+            actions.insertBefore(b, actions.querySelector('.asset-add'));
           } else if (!wantRn && rn) rn.remove();
         }
         for (const [k, rec] of cellByKey) {
@@ -6223,26 +6376,29 @@
                   aria-label="重新读取资产目录与 ComfyUI 历史">${icon('rotate')}</button>
           <button type="button" class="x" title="关闭（Esc）">×</button>
         </header>
+        <div class="asset-tabs" role="tablist" aria-label="资产来源">
+          <button type="button" role="tab" data-k="history">生成历史</button>
+          <button type="button" role="tab" data-k="saved">我保存的</button>
+          <button type="button" role="tab" data-k="uploaded">我上传的</button>
+        </div>
         <div class="asset-bar">
-          <div class="asset-row">
-            <input class="asset-q" placeholder="搜索文件名…" spellcheck="false" />
-            <button type="button" class="asset-pick" title="多选：收进库 / 移动分组 / 删除">选择</button>
+          <div class="asset-scope-row">
+            <button type="button" data-scope="project">本项目</button><button type="button" data-scope="all">全部项目</button>
+            <button type="button" class="asset-filter-toggle" aria-label="筛选素材" title="搜索、类型和分组筛选">${icon('setting')}</button>
+            <button type="button" class="asset-expand" aria-label="展开资产库">${icon('expand')}<span>展开</span></button>
+            <button type="button" class="asset-pick" title="多选：收进库 / 下载 ZIP / 移动分组 / 删除">选择</button>
           </div>
-          <div class="asset-tabs">
-            <button type="button" data-k="all" class="on">全部</button>
-            <button type="button" data-k="lib">库</button>
-            <button type="button" data-k="output">生成</button>
-            <button type="button" data-k="canvas">画布</button>
-            <button type="button" data-k="input">上传</button>
-            <button type="button" data-k="video">视频</button>
-          </div>
-          <div class="asset-controls">
-            <div class="asset-groups"></div>
+          <div class="asset-filter-panel" hidden>
+            <div class="asset-row"><input class="asset-q" placeholder="搜索文件名…" aria-label="搜索素材" spellcheck="false" />
+              <select class="asset-kind" aria-label="素材类型"><option value="all">图片与视频</option><option value="image">图片</option><option value="video">视频</option></select>
+            </div>
+            <div class="asset-controls"><div class="asset-groups"></div></div>
           </div>
         </div>
         <div class="asset-grid"><p class="asset-tip">读取中…</p></div>
         <div class="asset-actions"></div>
         <div class="asset-foot">
+          <details class="asset-location"><summary>存放位置</summary>
           <div class="asset-path">
             <span class="asset-path-t" title=""></span>
             <button type="button" class="asset-root">修改…</button>
@@ -6251,13 +6407,14 @@
             <span class="asset-comfy-t" title=""></span>
             <button type="button" class="asset-comfy-btn">修改…</button>
           </div>
+          </details>
           <p class="asset-hint">
             <span class="asset-hint-t">单击选中 · 拖到画布放入 · 双击看大图 · 「选择」里能收进库、移动、删除</span>
             <button type="button" class="asset-restore"></button>
           </p>        </div>
       </aside>`;
     document.body.appendChild(box);
-    document.querySelector('#bar [data-act="assets"]')?.classList.add('active');
+    document.querySelector('#projectBar [data-act="assets"]')?.classList.add('active');
     box.querySelector('.x').onclick = closeAssetSheet;
 
     const grid = box.querySelector('.asset-grid');
@@ -6383,10 +6540,9 @@
       paintActions();
     };
 
-    // 多选模式里还没勾选图片时，点画布就退出选择模式。
-    // 用捕获阶段是为了节点自己的 pointerdown 即使 stopPropagation 也不会漏掉。
+    // 点击画布空白退出多选，已有勾选也一并取消。
     assetPickCanvasDismiss = (ev) => {
-      if (ev.button !== 0 || !assetPicking || assetPicked.size || !ev.target.closest?.('#stage')) return;
+      if (ev.button !== 0 || !assetPicking || !ev.target.closest?.('#stage') || ev.target.closest('.node')) return;
       setPicking(false);
     };
     document.addEventListener('pointerdown', assetPickCanvasDismiss, true);
@@ -6436,6 +6592,7 @@
           </div>
           <div class="asset-arow">
             <button type="button" class="asset-imp">收进库</button>
+            <button type="button" class="asset-zip">下载 ZIP</button>
             <select class="asset-move"></select>
             <button type="button" class="asset-del">删除</button>
           </div>`;
@@ -6450,6 +6607,25 @@
         const imp = actions.querySelector('.asset-imp');
         imp.title = '把选中的库外图片复制一份到资产库（ComfyUI 那边不动）';
         imp.onclick = () => importPicked();
+        const zip = actions.querySelector('.asset-zip');
+        zip.onclick = async () => {
+          const items = assetFiltered().filter((it) => assetPicked.has(assetKeyOf(it)))
+            .map((it) => ({ url: it.url, filename: it.filename }));
+          if (!items.length || zip.disabled) return;
+          zip.disabled = true;
+          zip.textContent = '打包中…';
+          try {
+            const res = await fetch('/api/assets/download', { method: 'POST',
+              headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) });
+            if (!res.ok) { const error = await res.json(); throw new Error(error.error || '下载失败'); }
+            const url = URL.createObjectURL(await res.blob());
+            const link = document.createElement('a');
+            link.href = url; link.download = `资产库-${Date.now()}.zip`;
+            document.body.append(link); link.click(); link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+          } catch (error) { flash(error.message || '打包下载失败'); }
+          finally { zip.textContent = '下载 ZIP'; zip.disabled = !assetPicked.size; }
+        };
         const del = actions.querySelector('.asset-del');
         del.onclick = () => removePicked();
         const move = actions.querySelector('.asset-move');
@@ -6477,6 +6653,8 @@
       move.disabled = !n;
       actions.querySelector('.asset-sel').textContent = n ? `已选 ${n} 项` : '拖动框选，或点一下要选的图';
       actions.querySelector('.asset-imp').disabled = !n;
+      const zip = actions.querySelector('.asset-zip');
+      if (zip.textContent !== '打包中…') zip.disabled = !n;
       actions.querySelector('.asset-del').disabled = !n;
       const every = (() => {
         const list = assetFiltered();
@@ -6500,16 +6678,22 @@
       createAssetGroupControls(groupBar, curGid, groupName, paint);
 
     bindAssetMarquee(grid, cellByKey, paintSelection, (on) => { clickState.suppressClick = on; });
+    grid.addEventListener('click', (ev) => {
+      if (ev.button !== 0 || !assetPicking || clickState.suppressClick || ev.target.closest('.asset-cell')) return;
+      setPicking(false);
+    });
 
     bindAssetPaneResize(box);
 
     const reload = async (force) => {
       grid.innerHTML = '<p class="asset-tip">读取中…</p>';
       cellByKey.clear();          // 重新扫盘之后 key 可能整批换掉，别留着旧格子
-      await loadAssets(force);
-      assetPaneItems = assetItems || [];
-      paintGroups();
-      paint();
+      try {
+        await loadAssets(force);
+        if (!box.isConnected) return;
+        assetPaneItems = assetItems || [];
+        paintGroups(); paint();
+      } catch (err) { grid.replaceChildren(); const message = document.createElement('p'); message.className = 'asset-tip'; message.textContent = err.message; grid.appendChild(message); }
     };
     bindAssetPathControls(box, paintPath, reload);
 
@@ -6529,12 +6713,28 @@
       closeAssetSheet();
     };
     box.querySelectorAll('.asset-tabs button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.k === assetTab);
+      b.setAttribute('aria-selected', String(b.dataset.k === assetTab));
       b.onclick = () => {
         assetTab = b.dataset.k;
-        box.querySelectorAll('.asset-tabs button').forEach((x) => x.classList.toggle('on', x === b));
+        box.querySelectorAll('.asset-tabs button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
         paint();
       };
     });
+    box.querySelectorAll('[data-scope]').forEach((button) => {
+      button.classList.toggle('on', button.dataset.scope === assetScope);
+      button.onclick = () => {
+        assetScope = button.dataset.scope;
+        box.querySelectorAll('[data-scope]').forEach((other) => other.classList.toggle('on', other === button));
+        paint();
+      };
+    });
+    const filterPanel = box.querySelector('.asset-filter-panel');
+    const filterToggle = box.querySelector('.asset-filter-toggle');
+    filterToggle.setAttribute('aria-expanded', 'false');
+    filterToggle.onclick = () => { filterPanel.hidden = !filterPanel.hidden; filterToggle.setAttribute('aria-expanded', String(!filterPanel.hidden)); };
+    const mediaKind = box.querySelector('.asset-kind'); mediaKind.value = assetMediaKind;
+    mediaKind.onchange = () => { assetMediaKind = mediaKind.value; paint(); };
     pickBtn.onclick = () => setPicking(!assetPicking);
     box.querySelector('.asset-reload').onclick = () => reload(true);
     restoreBtn.onclick = async () => {
@@ -8628,17 +8828,35 @@
 
   function renderLinks() {
     if (state.linksHidden) { linksEl.innerHTML = ''; positionLinkDel(); return; }
-    const paths = [];
+    const defs = [], paths = [];
     state.links.forEach((l) => {
       const a = portCenter(l.from, 'out');
       const b = portCenter(l.to, l.toKey);
       if (!a || !b) return;
       const d = linkPath(a, b);
-      paths.push(`<path class="link-line${state.linkSel.has(l.id) ? ' sel' : ''}" d="${d}" data-link="${l.id}" />`);
+      // 三种活跃度：连线自己被选中 > 两端的节点被选中 > 普通
+      const picked = state.linkSel.has(l.id);
+      const linked = !picked && (state.selected.has(l.from) || state.selected.has(l.to));
+      const active = picked || linked;
+      if (active) {
+        // 渐变只有活跃的线才需要：沿自身方向，输出口偏青 → 中段偏蓝 → 输入口偏紫。
+        // 必须 userSpaceOnUse + 两端真实坐标：objectBoundingBox 在水平/垂直连线这种
+        // 近乎退化的 bbox 上会塌成单色，竖线就完全看不出渐变了。
+        const gid = `linkGrad-${String(l.id).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        defs.push(`<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}">`
+          + '<stop offset="0" stop-color="#5fd8e8"/><stop offset="0.52" stop-color="#6ea8fe"/><stop offset="1" stop-color="#b58cf6"/></linearGradient>');
+        paths.push(`<path class="link-line ${picked ? 'sel' : 'near'}" d="${d}" data-link="${l.id}" style="--link-grad:url(#${gid})" />`);
+        // 流体光带：宽而虚的晕 + 窄而亮的芯，两层叠起来才有羽化的柔光边。
+        // 只是「连着选中节点」的线给一层芯就够——节点一选就连出十几条，双层动画太重。
+        if (picked) paths.push(`<path class="link-flow link-flow-glow" d="${d}" aria-hidden="true" />`);
+        paths.push(`<path class="link-flow${picked ? '' : ' link-flow-soft'}" d="${d}" aria-hidden="true" />`);
+      } else {
+        paths.push(`<path class="link-line" d="${d}" data-link="${l.id}" />`);
+      }
       paths.push(`<path class="link-hit" d="${d}" data-link="${l.id}" />`);
     });
     if (linkTemp) paths.push(`<path class="temp" d="${linkPath(linkTemp.a, linkTemp.b)}" />`);
-    linksEl.innerHTML = paths.join('');
+    linksEl.innerHTML = `<defs>${defs.join('')}</defs>${paths.join('')}`;
     positionLinkDel();
   }
 
@@ -8772,6 +8990,9 @@
     updateTextTools();
     // 小地图里选中的那个节点会被提亮，选中变了就得重画
     scheduleMinimap();
+    // 选中节点要让它两端的连线亮起来（渐变 + 流光），所以选中一变就得重画连线。
+    // 这里只做一次 rAF 合并，连点多个节点不会每次都全量重建。
+    scheduleLayout();
   }
 
   function selectOnly(id) {
@@ -8949,22 +9170,70 @@
 
   function startNodeDrag(ev, nodes) {
     const list = Array.isArray(nodes) ? nodes : [nodes];
+    if (!list.length) return;
     const rect0 = stage.getBoundingClientRect();
     const start = screenToWorld(ev.clientX, ev.clientY, rect0);
     const origin = list.map((n) => ({
       n, x: n.x, y: n.y,
       el: nodesEl.querySelector(`[data-id="${CSS.escape(n.id)}"]`),
     }));
+    const movingIds = new Set(list.map((n) => n.id));
+    const bounds = (n) => {
+      const card = nodesEl.querySelector(`[data-id="${CSS.escape(n.id)}"] .node-card`);
+      if (!card) return null;
+      const r = card.getBoundingClientRect();
+      const p = screenToWorld(r.left, r.top, rect0);
+      return { x: p.x, y: p.y, w: r.width / state.view.k, h: r.height / state.view.k };
+    };
+    const movingRects = list.map(bounds).filter(Boolean);
+    const targets = state.nodes.filter((n) => !movingIds.has(n.id)).map(bounds).filter(Boolean);
+    const left = Math.min(...movingRects.map((r) => r.x)), top = Math.min(...movingRects.map((r) => r.y));
+    const moving = { x: left, y: top,
+      w: Math.max(...movingRects.map((r) => r.x + r.w)) - left,
+      h: Math.max(...movingRects.map((r) => r.y + r.h)) - top };
+    const guides = ['x', 'y'].map((axis) => {
+      const line = document.createElement('div');
+      line.className = `smart-guide smart-guide-${axis}`; line.hidden = true;
+      world.appendChild(line); return line;
+    });
+    const match = (axis, delta) => {
+      const size = axis === 'x' ? 'w' : 'h';
+      let best = null, distance = 6 / state.view.k;
+      for (const target of targets) {
+        for (const edge of [0, 0.5, 1]) {
+          const position = target[axis] + target[size] * edge;
+          for (const ownEdge of [0, 0.5, 1]) {
+            const offset = position - (moving[axis] + delta + moving[size] * ownEdge);
+            if (Math.abs(offset) <= distance) { best = { offset, position, target }; distance = Math.abs(offset); }
+          }
+        }
+      }
+      return best;
+    };
     origin.forEach((o) => { if (o.el) o.el.classList.add('dragging'); });
     document.body.classList.add('dragging');
     drag = { mode: 'node' };
     const move = (e) => {
       const p = screenToWorld(e.clientX, e.clientY, rect0);
-      const dx = p.x - start.x, dy = p.y - start.y;
+      let dx = p.x - start.x, dy = p.y - start.y;
+      if (state.snap) {
+        dx = Math.round((origin[0].x + dx) / 28) * 28 - origin[0].x;
+        dy = Math.round((origin[0].y + dy) / 28) * 28 - origin[0].y;
+      }
+      const matches = [match('x', dx), match('y', dy)];
+      dx += matches[0]?.offset || 0; dy += matches[1]?.offset || 0;
+      matches.forEach((hit, i) => {
+        const line = guides[i]; line.hidden = !hit;
+        if (!hit) return;
+        const vertical = i === 0, axis = vertical ? 'y' : 'x', size = vertical ? 'h' : 'w';
+        const position = moving[axis] + (vertical ? dy : dx), pad = 12 / state.view.k;
+        const from = Math.min(position, hit.target[axis]) - pad;
+        const length = Math.max(position + moving[size], hit.target[axis] + hit.target[size]) + pad - from;
+        Object.assign(line.style, { left: `${vertical ? hit.position : from}px`, top: `${vertical ? from : hit.position}px`,
+          width: `${vertical ? 0.25 / state.view.k : length}px`, height: `${vertical ? length : 0.25 / state.view.k}px` });
+      });
       origin.forEach(({ n, x, y, el }) => {
-        let nx = x + dx, ny = y + dy;
-        if (state.snap) { nx = Math.round(nx / 28) * 28; ny = Math.round(ny / 28) * 28; }
-        n.x = nx; n.y = ny;
+        n.x = x + dx; n.y = y + dy;
         if (el) el.style.transform = `translate(${n.x}px, ${n.y}px)`;
       });
       scheduleLayout();                        // 连线/分组/小地图每帧一次，不再每个 pointermove 全量重算
@@ -8972,6 +9241,8 @@
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      guides.forEach((line) => line.remove());
       origin.forEach((o) => { if (o.el) o.el.classList.remove('dragging'); });
       document.body.classList.remove('dragging');
       drag = null;
@@ -8981,6 +9252,7 @@
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
   // 连线规则：同类型可连；目标是 any 口（文本/图片/工作流节点）时什么都能接
@@ -10300,8 +10572,8 @@
   // 原图和生成结果共用相同比例限制，小图不放大。
   function generatedNodeWidth(size) {
     const w = Number(size?.w), h = Number(size?.h);
-    if (!(w > 0 && h > 0)) return 640;
-    return w * Math.min(1, 640 / w, 760 / h);
+    if (!(w > 0 && h > 0)) return 640 * MEDIA_NODE_SCALE;
+    return w * Math.min(1, 640 / w, 760 / h) * MEDIA_NODE_SCALE;
   }
 
   function spawnResultNodes(src, items, inherit, sizes) {
@@ -10439,7 +10711,7 @@
   async function fillImageNode(n, file) {
     const dataURL = await readDataURL(file);
     const image = await loadImageEl(dataURL);
-    n.filename = file.name; n.uploaded = null;
+    n.filename = file.name; n.uploaded = null; n.mediaUpdatedAt = Date.now();
     if (n.gen) { n.gen.gallery = []; n.gen.idx = 0; n.gen.status = ''; }
     n.dataURL = dataURL;
     n.w = generatedNodeWidth({ w: image.naturalWidth, h: image.naturalHeight });
@@ -10867,13 +11139,20 @@
   };
   const syncLightboxVideoControls = () => {
     const video = $('#lightboxVideo');
-    $('#lightboxVideoToggle').textContent = video.paused ? '▶' : '❚❚';
+    const toggle = $('#lightboxVideoToggle');
+    toggle.innerHTML = video.paused
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z" fill="currentColor"/></svg>';
+    toggle.title = video.paused ? '播放视频' : '暂停视频';
+    toggle.setAttribute('aria-label', toggle.title);
     const duration = Number.isFinite(video.duration) ? video.duration : 0;
     const time = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
     $('#lightboxVideoTime').textContent = `${time(video.currentTime || 0)} / ${time(duration)}`;
     $('#lightboxVideoSeek').value = duration ? String(Math.round(video.currentTime / duration * 1000)) : '0';
+    $('#lightboxVideoSeek').style.setProperty('--played', `${duration ? Math.min(100, video.currentTime / duration * 100) : 0}%`);
   };
   $('#lightboxVideo').addEventListener('timeupdate', syncLightboxVideoControls);
+  $('#lightboxVideo').addEventListener('loadedmetadata', syncLightboxVideoControls);
   $('#lightboxVideo').addEventListener('play', syncLightboxVideoControls);
   $('#lightboxVideo').addEventListener('pause', syncLightboxVideoControls);
   $('#lightboxVideoSeek').oninput = (ev) => {
@@ -10920,6 +11199,7 @@
     generationMode: n.generationMode, generationModes: n.generationModes, tag: n.tag,
     storyboardOrder: n.storyboardOrder,
     value: n.value, dataURL: n.dataURL, uploaded: n.uploaded, filename: n.filename,
+    mediaUpdatedAt: n.mediaUpdatedAt,
     inferSource: n.type === 'text' ? n.inferSource : undefined,
     // 文本节点：富文本 HTML + 底色。value 仍然存一份纯文本，老版本读档也不会空
     html: n.type === 'text' ? n.html : undefined,
@@ -10991,7 +11271,9 @@
       groups: state.groups,
       links: state.links,
       nodes: state.nodes.map(serializeNode),
+      mediaDisplayScale: MEDIA_NODE_SCALE,
       storyboard: state.storyboard.map(serializeNode),
+      storyboardReference: state.storyboardReference ? serializeNode(state.storyboardReference) : null,
     };
   }
 
@@ -11005,6 +11287,11 @@
     const beforeLinks = (data.links || []).length;
     state.nodes = data.nodes.map((n) => {
       const node = { ...n, status: 'idle', timer: null };
+      if ((node.type === 'image' || node.type === 'video') && data.mediaDisplayScale !== MEDIA_NODE_SCALE) {
+        const factor = MEDIA_NODE_SCALE / (Number(data.mediaDisplayScale) || 1);
+        if (node.w > 0) node.w *= factor;
+        if (node.h > 0) node.h *= factor;
+      }
       if (node.type === 'text' && node.title === '提示词') node.title = '文本';
       // 提示词节点改富文本之后，老存档只有纯文本 value：补一份 html 出来
       if (node.type === 'text' && node.html == null) node.html = textToHtml(node.value || '');
@@ -11015,6 +11302,8 @@
       initImageGen(shot);
       return shot;
     });
+    state.storyboardReference = data.storyboardReference && typeof data.storyboardReference.dataURL === 'string'
+      ? { ...data.storyboardReference, type: 'image' } : null;
     // 旧存档迁移：图片节点曾有过 in / ref 两种"参考图"连线，现在统一成「节点自己的图片」
     state.links = (data.links || []).map((l) => {
       const src = state.nodes.find((x) => x.id === l.from);
@@ -11232,7 +11521,7 @@
       })());
       return seen.get(url);
     }
-    for (const n of [...state.nodes, ...state.storyboard]) {
+    for (const n of [...state.nodes, ...state.storyboard, ...(state.storyboardReference ? [state.storyboardReference] : [])]) {
       if (typeof n.dataURL === 'string' && n.dataURL.startsWith('data:image/')) {
         const oldKey = imgKeyOf(n);
         n.dataURL = await store(n.dataURL);
@@ -11479,9 +11768,15 @@
       return;
     }
     if (act === 'home') { showHome(); return; }
-    if (act === 'storyboard') { showCanvas(); openStoryboard(); return; }
+    if (act === 'storyboard') {
+      if (!document.getElementById('home')?.classList.contains('hidden')) showCanvas();
+      openStoryboard(); return;
+    }
     if (act === 'settings') { openSettingsSheet(); return; }
-    if (act === 'assets') { showCanvas(); openAssetSheet(); return; }
+    if (act === 'assets') {
+      if (!document.getElementById('home')?.classList.contains('hidden')) showCanvas();
+      openAssetSheet(); return;
+    }
     if (act === 'history') { showCanvas(); openSettingsSheet('history'); return; }
     if (act === 'pan-mode') { setTool(true); return; }
     if (act === 'select-mode') { setTool(false); return; }
@@ -11882,7 +12177,7 @@
     if (clipboard && clipboard.nodes.length) { pasteClipboard(); return; }
     try {
       const items = await navigator.clipboard.read();
-      const data = new DataTransfer();
+      const data = new window.DataTransfer();
       for (const item of items) {
         const imageType = item.types.find((type) => type.startsWith('image/'));
         if (imageType) {
@@ -11913,14 +12208,14 @@
         ['放大查看', () => openLightbox(n.dataURL, n.gen?.gallery, n.gen?.idx || 0, nodeImageInfo(n)), '', icon('expand')],
         ['下载图片', () => downloadImage(n), '', icon('download')],
       ] : []),
-      ['复制节点', () => copySelection(), '', icon('copy')],
+      ['复制节点', () => copySelection(), '', icon('layers')],
       [n.plain ? '展开生成面板' : '收起生成面板', () => {
         nodesEl.querySelector(`.node[data-id="${CSS.escape(n.id)}"] .n-genon`)?.click();
       }, '', icon('setting')],
       ['删除节点', () => removeNode(n.id), 'danger', icon('clear')],
     ] : [
       ['新增节点', () => openAddMenu(ev.clientX, ev.clientY), '', icon('plus')],
-      ['粘贴', () => pasteFromCanvasMenu(at), '', icon('copy')],
+      ['粘贴', () => pasteFromCanvasMenu(at), '', icon('layers')],
       ['全选', () => {
         state.selected = new Set(state.nodes.map((node) => node.id));
         state.linkSel.clear(); paintSelection();
@@ -11959,7 +12254,7 @@
     }] });
     const saved = result?.saved?.[0];
     if (!saved?.rel) throw new Error(result?.failed?.[0] || '视频保存失败');
-    const artifact = { kind: 'video', filename: saved.name,
+    const artifact = { kind: 'video', filename: saved.name, mtime: Date.now(),
       url: `/api/assets/file?path=${encodeURIComponent(saved.rel)}` };
     let n = target;
     if (n) {
@@ -11980,7 +12275,7 @@
     const dataURL = await readDataURL(file);
     const image = await loadImageEl(dataURL);
     const w = generatedNodeWidth({ w: image.naturalWidth, h: image.naturalHeight });
-    const n = addImageNode(x, y, { title: '图片', ...opts, dataURL, filename: file.name,
+    const n = addImageNode(x, y, { title: '图片', ...opts, dataURL, filename: file.name, mediaUpdatedAt: Date.now(),
       w, h: w * image.naturalHeight / image.naturalWidth }, true);
     try { await ensureUploaded(n); } catch (err) { flash(err.message); }
     commit();
@@ -13435,9 +13730,39 @@
     page.id = 'storyboardPage';
     page.setAttribute('aria-labelledby', 'storyboardTitle');
     page.innerHTML = `<section class="asset-pane"><div class="asset-grip" title="拖动调整宽度（双击复位）"></div><header class="asset-dragbar" title="拖动移动故事板"><div><h1 id="storyboardTitle">故事板</h1><p>按镜头组织画面，拖动镜头编号调整顺序 · 双击编号重命名 · 随当前项目保存</p></div>
-      <div><button class="primary" data-sb="add">＋ 新增分镜</button><button class="asset-reset" title="恢复默认位置和大小">复位</button><button data-sb="close" aria-label="关闭故事板">×</button></div></header>
+      <div class="storyboard-header-actions"><button data-sb="batch-prompts">批量导入提示词</button><button class="primary" data-sb="add">＋ 新增分镜</button></div>
+      <div class="storyboard-window-actions"><button class="asset-reset" title="恢复默认位置和大小">复位</button><button data-sb="close" aria-label="关闭故事板">${icon('close')}</button></div></header>
+      <div class="storyboard-global">
+        <img class="storyboard-global-image" alt="所有镜头共用的生成参考图" title="放大查看全局参考图" hidden>
+        <div class="storyboard-global-description"><strong>全局参考图</strong><span>所有镜头生成时共用，需使用支持图片输入的工作流</span><span class="storyboard-global-status" role="status"></span></div>
+        <button data-sb="reference-pick">添加图片</button><button data-sb="reference-clear" hidden>移除</button>
+        <input class="storyboard-global-file" type="file" accept="image/*" aria-label="上传全局参考图" hidden>
+      </div>
       <div class="storyboard-list"></div><p class="storyboard-empty">还没有分镜，点击「新增分镜」开始。</p></section>`;
     const list = page.querySelector('.storyboard-list');
+    const globalFile = page.querySelector('.storyboard-global-file');
+    const globalImage = page.querySelector('.storyboard-global-image');
+    const globalPick = page.querySelector('[data-sb="reference-pick"]');
+    const globalClear = page.querySelector('[data-sb="reference-clear"]');
+    const globalStatus = page.querySelector('.storyboard-global-status');
+    globalPick.onclick = () => { globalFile.value = ''; globalFile.click(); };
+    globalFile.onchange = async () => {
+      const file = globalFile.files[0]; if (!file) return;
+      const projectId = state.projectId;
+      globalPick.disabled = true; globalStatus.textContent = '读取中…';
+      try {
+        const url = await readDataURL(file);
+        await loadImageEl(url);
+        if (!page.isConnected || state.projectId !== projectId) return;
+        state.storyboardReference = { id: uid('sbref'), type: 'image', title: '全局参考图', filename: file.name, dataURL: url, uploaded: null };
+        save(); sync(); globalStatus.textContent = '';
+      } catch (err) { globalStatus.textContent = `图片读取失败：${err.message}`; }
+      finally { globalPick.disabled = false; }
+    };
+    globalClear.onclick = () => { state.storyboardReference = null; globalStatus.textContent = ''; save(); sync(); };
+    globalImage.onclick = () => {
+      if (state.storyboardReference) openLightbox(state.storyboardReference.dataURL, null, 0, nodeImageInfo(state.storyboardReference));
+    };
     const shots = () => [...state.storyboard, ...state.nodes.filter((n) => Number.isFinite(n.storyboardOrder))]
       .sort((a, b) => a.storyboardOrder - b.storyboardOrder);
     // 镜头名存在 title 上。新建分镜和画布图片节点的默认标题（分镜 / 图片 / 空白节点）
@@ -13757,16 +14082,72 @@
       });
       sync();
     }
-    function sync() { list.querySelectorAll('.storyboard-shot').forEach((card) => card._sync()); }
-    page.querySelector('[data-sb="add"]').onclick = () => {
+    function sync() {
+      const ref = state.storyboardReference;
+      globalImage.hidden = !ref; globalClear.hidden = !ref;
+      if (ref && globalImage.getAttribute('src') !== ref.dataURL) globalImage.src = ref.dataURL;
+      if (!ref) globalImage.removeAttribute('src');
+      globalPick.textContent = ref ? '更换图片' : '添加图片';
+      list.querySelectorAll('.storyboard-shot').forEach((card) => card._sync());
+    }
+    function createShot() {
       const ordered = shots();
       const shot = {
         id: uid('shot'), type: 'image', title: '分镜', dataURL: null, uploaded: null,
         storyboardOrder: ordered.length ? ordered[ordered.length - 1].storyboardOrder + 1 : 0,
         gen: { wf: wfDefaultId('txt2img') || '' },
       };
-      initImageGen(shot); state.storyboard.push(shot); save();
+      initImageGen(shot); state.storyboard.push(shot);
+      return shot;
+    }
+    page.querySelector('[data-sb="add"]').onclick = () => {
+      createShot(); save();
       render(); list.lastElementChild?.querySelector('textarea').focus();
+    };
+    page.querySelector('[data-sb="batch-prompts"]').onclick = () => {
+      if (document.getElementById('storyboardBatchPrompts')) return;
+      const batch = document.createElement('dialog'); batch.id = 'storyboardBatchPrompts';
+      batch.setAttribute('aria-labelledby', 'storyboardBatchTitle');
+      batch.innerHTML = `<h2 id="storyboardBatchTitle">批量导入提示词</h2>
+        <label class="sb-batch-input-label">按镜头顺序粘贴提示词，两个镜头之间用空行分隔<textarea class="sb-batch-input" rows="7" placeholder="第一个镜头的提示词…&#10;&#10;第二个镜头的提示词…"></textarea></label>
+        <label class="sb-batch-create-label"><input class="sb-batch-create" type="checkbox">分镜不足时自动新增</label>
+        <p class="sb-batch-summary" role="status"></p><ol class="sb-batch-preview" aria-label="按镜头顺序预览"></ol>
+        <footer><button data-batch="cancel">取消</button><button class="primary" data-batch="apply" disabled>导入</button></footer>`;
+      const input = batch.querySelector('.sb-batch-input');
+      const create = batch.querySelector('.sb-batch-create');
+      const summary = batch.querySelector('.sb-batch-summary');
+      const preview = batch.querySelector('.sb-batch-preview');
+      const apply = batch.querySelector('[data-batch="apply"]');
+      const paragraphs = () => input.value.replace(/\r\n?/g, '\n').trim().split(/\n[\t ]*\n(?:[\t ]*\n)*/).map((text) => text.trim()).filter(Boolean);
+      function validate(parts, current) {
+        if (!parts.length) return '请先粘贴提示词';
+        if (parts.length > current.length && !create.checked) return `共 ${parts.length} 段提示词，只有 ${current.length} 个分镜。请勾选「分镜不足时自动新增」，或先新增分镜。`;
+        if (current.slice(0, parts.length).some((shot) => shot.gen.busy)) return '目标分镜正在生成，请完成或取消生成后再导入';
+        return '';
+      }
+      function paint() {
+        const parts = paragraphs(), current = shots();
+        const error = validate(parts, current);
+        summary.textContent = error || `共 ${parts.length} 段：替换前 ${Math.min(parts.length, current.length)} 个分镜的提示词，新增 ${Math.max(0, parts.length - current.length)} 个分镜，其余分镜保持不变。可通过撤销恢复。`;
+        apply.disabled = !!error; apply.textContent = parts.length ? `导入 ${parts.length} 段提示词` : '导入';
+        preview.replaceChildren(...parts.map((text, i) => {
+          const item = document.createElement('li');
+          const title = document.createElement('strong'); title.textContent = `镜头 ${String(i + 1).padStart(2, '0')} · ${i < current.length ? '替换提示词' : '新增分镜'}`;
+          const content = document.createElement('p'); content.textContent = text;
+          item.append(title, content); return item;
+        }));
+      }
+      input.oninput = paint; create.onchange = paint;
+      apply.onclick = () => {
+        const parts = paragraphs(), current = shots();
+        if (validate(parts, current)) { paint(); return; }
+        parts.forEach((text, i) => { const shot = current[i] || createShot(); shot.gen.prompt = text; });
+        save(); renderAll(); render(); batch.close(); flash(`已导入 ${parts.length} 段提示词`);
+      };
+      batch.querySelector('[data-batch="cancel"]').onclick = () => batch.close();
+      batch.addEventListener('keydown', (ev) => ev.stopPropagation());
+      batch.onclose = () => { batch.remove(); page.querySelector('[data-sb="batch-prompts"]')?.focus(); };
+      document.body.appendChild(batch); paint(); batch.showModal(); input.focus();
     };
     page.querySelector('[data-sb="close"]').onclick = () => page.close();
     page._refresh = () => {
@@ -13792,7 +14173,7 @@
     bindAssetPaneResize(page, 'infisheet-storyboard');
     $('#storyboardEntry').classList.add('active');
     const timer = setInterval(sync, 500);
-    page.onclose = () => { clearInterval(timer); closePopMenu(); page.remove(); renderAll(); queueSave(); $('#storyboardEntry').classList.remove('active'); $('#storyboardEntry').focus(); };
+    page.onclose = () => { document.getElementById('storyboardBatchPrompts')?.close(); clearInterval(timer); closePopMenu(); page.remove(); queueSave(); $('#storyboardEntry').classList.remove('active'); $('#storyboardEntry').focus(); };
   }
 
 
@@ -14669,10 +15050,10 @@
     const nb = el.getBoundingClientRect();
     const w = bar.offsetWidth || 340;
     const h = bar.offsetHeight || 34;
-    const topBar = document.getElementById('topBar');
-    const floor = (topBar ? topBar.offsetHeight : 44) + 6;
-    bar.style.left = `${Math.round(clamp(nb.left + nb.width / 2 - w / 2, 10, Math.max(10, window.innerWidth - w - 10)))}px`;
-    bar.style.top = `${Math.round(Math.max(floor, nb.top - h - 8))}px`;
+    const left = clamp(nb.left + nb.width / 2 - w / 2, 10, Math.max(10, window.innerWidth - w - 10));
+    const top = nb.top - h - 8;
+    bar.style.left = `${Math.round(left)}px`;
+    bar.style.top = `${Math.round(top)}px`;
   }
 
   // 当前这一段是不是标题 / 有没有加粗斜体：按钮跟着亮，不然点了不知道生效没
@@ -14785,6 +15166,95 @@
       reset();
       flash(`扩写失败：${err.message}`);
     }
+  }
+
+  // 图片节点底栏的「扩写」：把当前提示词交给文本扩写工作流，返回的文本直接替换提示词。
+  // 流程和文本节点的扩写是同一套（挑工作流 → 找唯一的文本输入 → /api/run → 轮询取文本），
+  // 区别只在结果写去哪：那边写 n.value，这边写 n.gen.prompt 并重画提示词框。
+  // 再点一次＝取消（和文本节点的扩写一致），不是「再扩一遍」。
+  async function expandImagePrompt(n, chip, ta) {
+    if (n.promptExpand) {
+      cancelPromptExpand(n);
+      paintPromptExpand(chip, false);
+      flash('已取消扩写');
+      return;
+    }
+    if (!ta) return;
+    const source = promptText(ta).trim();
+    if (!source) { flash('先写提示词再扩写'); return; }
+    const options = wfOptions();
+    const workflow = state.expansionWorkflow
+      ? options.find((o) => o.id === state.expansionWorkflow)
+      : options.find((o) => !o.image && (o.label.includes('扩写') || o.file.includes('扩写')));
+    if (!workflow) { flash('请在全局设置中选择文本扩写工作流，或导入名为「扩写」的工作流'); return; }
+    const record = { job: null };
+    n.promptExpand = record;
+    paintPromptExpand(chip, true);
+    const canceled = () => n.promptExpand !== record;
+    const reset = () => {
+      if (n.promptExpand === record) n.promptExpand = null;
+      paintPromptExpand(chip, false);
+    };
+    try {
+      const graph = await loadGraphById(workflow.id);
+      if (canceled()) return;
+      if (!graph) throw new Error('扩写工作流已不存在');
+      const slot = expansionInput(graph);
+      if (!slot) throw new Error('扩写工作流需要恰好一个未连接的文本输入（prompt/text/input）');
+      graph[slot.id].inputs[slot.key] = source;
+      const res = await postJson('/api/run', { graph });
+      if (canceled()) {
+        if (res.ok && res.prompt_id) postJson('/api/queue/cancel', { prompt_id: res.prompt_id }).catch(() => {});
+        return;
+      }
+      if (!res.ok || !res.prompt_id) throw new Error(JSON.stringify(res.error || '提交失败').slice(0, 200));
+      const job = newJob(n, 'expand', { title: '提示词扩写', wf: workflow.id });
+      job.pid = res.prompt_id;
+      record.job = job;
+      job.poll = pollPrompt(res.prompt_id,
+        (label, secs, progress) => patchJob(job, { phase: label === '排队中' ? 'queued' : 'running', secs, progress }),
+        (_artifacts, error, _secs, _detail, texts) => {
+          if (canceled()) return;
+          record.job = null;
+          if (getNode(n.id) !== n) { reset(); finishJob(job, 'canceled', '节点已离开当前画布'); return; }
+          const output = (texts || []).map((item) => item.text).filter(Boolean).at(-1) || '';
+          if (error || !output) {
+            reset();
+            const message = error || '工作流没有返回文本结果';
+            finishJob(job, 'error', message);
+            flash(`扩写失败：${message}`);
+            return;
+          }
+          n.gen.prompt = output;
+          fillPrompt(ta, output, n);
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+          reset();
+          queueSave(); commit();
+          finishJob(job, 'done', '已写入提示词');
+          flash('提示词已扩写');
+        });
+    } catch (err) {
+      if (canceled()) return;
+      reset();
+      flash(`扩写失败：${err.message}`);
+    }
+  }
+
+  function cancelPromptExpand(n) {
+    const record = n.promptExpand;
+    if (!record) return;
+    n.promptExpand = null;
+    if (record.job && JOB_ALIVE.has(record.job.phase)) cancelQueuedJob(record.job).catch(() => {});
+  }
+
+  // 生成中把图标换成 ×：再点一下就是取消，和生成键同一套心智。
+  function paintPromptExpand(chip, busy) {
+    if (!chip) return;
+    chip.classList.toggle('busy', busy);
+    chip.innerHTML = icon(busy ? 'close' : 'magic');
+    chip.title = busy ? '取消扩写' : '扩写提示词';
+    chip.setAttribute('aria-label', chip.title);
+    chip.setAttribute('aria-busy', String(busy));
   }
 
   function runTextTool(kind, btn) {

@@ -9,6 +9,12 @@ const dataDir = makeDataDir();
 const projectId = 'generation-test';
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIQAAACECAIAAADeJhTwAAABR0lEQVR4nO3RQQ0AIBDAsAP/nuGJBPZoFSzZOkPF/h3AY0aIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGSFmhJgRYkaIGdNxAVH7AgfQaOs8AAAAAElFTkSuQmCC';
 fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ setup_done: true }));
+// 扩写测试用：库里放一份名字带「扩写」的工作流，前端会自动挑它（设置里没指定时）
+fs.mkdirSync(path.join(dataDir, 'library'), { recursive: true });
+fs.writeFileSync(path.join(dataDir, 'library', '测试扩写.json'), JSON.stringify({
+  name: '测试扩写', title: '测试扩写', saved_at: '2026-11-30 00:00:00', original_format: 'api',
+  graph: { 1: { class_type: 'TextNode', inputs: { text: '' } } },
+}));
 const canvas = {
   version: 2, name: '生成模式测试', rev: 0, seq: 2, groups: [], links: [],
   view: { x: 80, y: 80, k: 1 },
@@ -48,6 +54,19 @@ try {
   if (!rightClick.canvas || !rightClick.image || rightClick.prompt) {
     throw new Error('canvas native context menu must be blocked while preserving text editing: ' + JSON.stringify(rightClick));
   }
+  const imageMenu = await page.evaluate(`[...document.querySelectorAll('#canvasContextMenu > button')].map((button) => button.textContent)`);
+  if (!['放大查看', '下载图片', '复制节点', '收起生成面板', '删除节点'].every((label) => imageMenu.includes(label))) {
+    throw new Error('image context actions missing: ' + JSON.stringify(imageMenu));
+  }
+  await page.evaluate(`[...document.querySelectorAll('#canvasContextMenu > button')].find((button) => button.textContent === '复制节点').click(); document.getElementById('stage').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 600, clientY: 400, button: 2 }))`);
+  const blankMenu = await page.evaluate(`[...document.querySelectorAll('#canvasContextMenu > button')].map((button) => button.textContent)`);
+  if (!['新增节点', '粘贴', '全选', '适应画布'].every((label) => blankMenu.includes(label))) {
+    throw new Error('canvas context actions missing: ' + JSON.stringify(blankMenu));
+  }
+  await page.evaluate(`[...document.querySelectorAll('#canvasContextMenu > button')].find((button) => button.textContent === '粘贴').click()`);
+  if (await page.evaluate(`document.querySelectorAll('#nodes .node').length`) !== 2) throw new Error('context paste did not create a copy');
+  await page.evaluate(`document.querySelector('#nodes .node.selected .thumb').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })); [...document.querySelectorAll('#canvasContextMenu > button')].find((button) => button.textContent === '删除节点').click()`);
+  if (await page.evaluate(`document.querySelectorAll('#nodes .node').length`) !== 1) throw new Error('context delete did not remove the copy');
   await page.evaluate(`document.querySelector('.n-genon').click()`);
   if (!await page.evaluate(`!document.querySelector('.node[data-id="i1"] .gen-panel') && document.querySelector('.n-genon').getAttribute('aria-expanded') === 'false'`)) {
     throw new Error('collapse must retain the toggle and hide the generator');
@@ -56,10 +75,10 @@ try {
   if (!await page.evaluate(`document.querySelector('.gen-prompt').textContent === '图片草稿' && document.querySelector('.n-genon').getAttribute('aria-expanded') === 'true'`)) {
     throw new Error('expansion must preserve the prompt and retain the toggle');
   }
-  await page.waitFor(`document.querySelector('.thumb')?.getBoundingClientRect().width === 132
-    && document.querySelector('.thumb')?.getBoundingClientRect().height === 132`);
+  await page.waitFor(`Math.abs(document.querySelector('.thumb')?.getBoundingClientRect().width - 92.4) < 0.02
+    && Math.abs(document.querySelector('.thumb')?.getBoundingClientRect().height - 92.4) < 0.02`);
   const initialHeights = await page.evaluate(`window.__imageHeights`);
-  if (!initialHeights.length || initialHeights.some((height) => height !== 132)) {
+  if (!initialHeights.length || initialHeights.some((height) => Math.abs(height - 92.4) >= 0.02)) {
     throw new Error('image rebuild must preserve known dimensions: ' + JSON.stringify(initialHeights));
   }
   const imageEdges = await page.evaluate(`(() => {
@@ -68,6 +87,12 @@ try {
     return ['left', 'top', 'right', 'bottom'].every((edge) => Math.abs(frame[edge] - image[edge]) < 0.1);
   })()`);
   if (!imageEdges) throw new Error('image must meet the frame on all four edges');
+  await page.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }))`);
+  await page.waitFor(`document.getElementById('saveState').textContent === '已保存'`, 10000);
+  const scaledCanvas = await (await fetch(server.base + `api/projects/${projectId}`)).json();
+  if (scaledCanvas.canvas.mediaDisplayScale !== 0.7) throw new Error('media display scale must be saved to prevent repeated shrinking');
+  await page.evaluate(`location.reload()`);
+  await page.waitFor(`Math.abs(document.querySelector('.thumb')?.getBoundingClientRect().width - 92.4) < 0.02`, 10000);
   await page.click('.node[data-id="i1"] .node-title');
   await page.waitFor(`document.querySelector('.generation-tabs')?.querySelectorAll('button[role="tab"]').length === 4`);
   await page.waitFor(`!!document.querySelector('.gen-ref-style')`);
@@ -126,6 +151,33 @@ try {
   if (!audioPlaceholder) throw new Error('audio must remain a disabled name placeholder');
   await page.click('.generation-tabs button:nth-child(2)');
   await page.waitFor(`document.querySelector('.gen-prompt')?.textContent === '图片草稿'`);
+  // 提示词扩写：结果替换提示词；进行中图标变 ×，再点一次取消。
+  await page.evaluate(`(() => {
+    window.__expandOrigFetch = window.fetch;
+    window.__expandJobDone = true;
+    window.fetch = async (url, init) => {
+      const pathname = new URL(String(url), location.href).pathname;
+      const json = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+      if (pathname === '/api/run') return json({ ok: true, prompt_id: 'expand-1' });
+      if (pathname === '/api/job') {
+        return json(window.__expandJobDone
+          ? { ok: true, status: 'done', texts: [{ text: '扩写后的详细提示词' }] }
+          : { ok: true, status: 'running' });
+      }
+      return window.__expandOrigFetch(url, init);
+    };
+  })()`);
+  await page.waitFor(`!!document.querySelector('.gen-bar .gen-prompt-expand.icon-only')`);
+  await page.click('.gen-prompt-expand');
+  await page.waitFor(`document.querySelector('.gen-prompt')?.textContent === '扩写后的详细提示词'`, 10000);
+  await page.evaluate(`window.__expandJobDone = false`);
+  await page.click('.gen-prompt-expand');
+  await page.waitFor(`document.querySelector('.gen-prompt-expand')?.classList.contains('busy')
+    && document.querySelector('.gen-prompt-expand').title === '取消扩写'`, 3000);
+  await page.click('.gen-prompt-expand');
+  await page.waitFor(`!document.querySelector('.gen-prompt-expand').classList.contains('busy')`, 3000);
+  await page.evaluate(`window.fetch = window.__expandOrigFetch`);
+  await page.evaluate(`(() => { const p = document.querySelector('.gen-prompt'); p.textContent = '图片草稿'; p.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await page.click('.generation-tabs button:nth-child(3)');
   await page.waitFor(`document.querySelector('.gen-prompt')?.textContent === '视频草稿'`);
   const count = await page.evaluate(`document.querySelectorAll('#nodes .node').length`);
@@ -255,8 +307,19 @@ try {
   }));
   await page.evaluate(`localStorage.setItem('infisheet-project', 'generation-video'); location.reload()`);
   await page.waitFor(`document.querySelector('video')?.videoWidth === 320`, 10000);
-  await page.waitFor(`document.querySelector('.video-frame')?.getBoundingClientRect().width === 320
-    && document.querySelector('.video-frame')?.getBoundingClientRect().height === 480`, 10000);
+  await page.waitFor(`document.querySelector('.video-frame')?.getBoundingClientRect().width === 224
+    && document.querySelector('.video-frame')?.getBoundingClientRect().height === 336`, 10000);
+  await page.waitFor(`document.querySelector('.node[data-id="v1"] .n-dim')?.textContent === '320 × 480'`, 3000);
+  const videoPromptBeforeToggle = await page.evaluate(`document.querySelector('.video-generator .gen-prompt').textContent`);
+  await page.evaluate(`document.querySelector('.node[data-id="v1"] .n-genon').click()`);
+  if (!await page.evaluate(`!document.querySelector('.node[data-id="v1"] .gen-panel') && document.querySelector('.node[data-id="v1"] .n-genon').getAttribute('aria-expanded') === 'false'`)) {
+    throw new Error('video header must retain its toggle when the generator is collapsed');
+  }
+  await page.waitFor(`document.querySelector('.node[data-id="v1"] .n-dim')?.textContent === '320 × 480'`, 3000);
+  await page.evaluate(`document.querySelector('.node[data-id="v1"] .n-genon').click()`);
+  if (await page.evaluate(`document.querySelector('.video-generator .gen-prompt').textContent`) !== videoPromptBeforeToggle) {
+    throw new Error('video generator must preserve prompt when re-expanded');
+  }
   await page.click('.node[data-id="v1"] .node-title');
   await page.waitFor(`!!document.querySelector('.gen-ref.via-text')`);
   const inheritedPoint = await page.evaluate(`(() => { const r = document.querySelector('.gen-ref.via-text').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
@@ -392,10 +455,10 @@ try {
   await page.waitFor(`document.querySelectorAll('#nodes .thumb.has-media-size').length === 2`, 10000);
   const sameSize = await page.evaluate(`(() => {
     const sizes = [...document.querySelectorAll('#nodes .thumb')].map((el) => el.getBoundingClientRect());
-    return sizes[0].width === 570 && sizes[0].height === 760
+    return sizes[0].width === 399 && sizes[0].height === 532
       && sizes[0].width === sizes[1].width && sizes[0].height === sizes[1].height;
   })()`);
-  if (!sameSize) throw new Error('original and generated images at 1536x2048 must have identical display sizes');
+  if (!sameSize) throw new Error('original and generated images at 1536x2048 must both display at 399x532 (70% of the previous size)');
   const beforeWorkflowDrop = await page.evaluate(`document.querySelectorAll('#nodes .node').length`);
   await page.evaluate(`(() => {
     const data = new DataTransfer();

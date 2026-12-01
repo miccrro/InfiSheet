@@ -26,6 +26,9 @@
       <button id="storyboardEntry" class="icon tiny" data-act="storyboard" title="打开故事板" aria-label="故事板">
         <span class="ico" data-icon="film" aria-hidden="true"></span><span class="lbl">故事板</span>
       </button>
+      <button class="icon tiny" data-act="assets" title="资产库：管理生成结果与上传素材" aria-label="资产库">
+        <span class="ico" data-icon="material" aria-hidden="true"></span>
+      </button>
       <button class="icon tiny" data-act="settings" title="设置：工作流 / 分类 / 背景 / 连接" aria-label="设置">
         <span class="ico" data-icon="setting" aria-hidden="true"></span>
         <span class="lbl">设置</span>
@@ -127,9 +130,6 @@
     </button>
     <button class="icon dock-btn" data-act="pan-mode" title="抓手模式：拖任意位置平移画布" aria-label="抓手模式">
       <span class="ico" data-icon="hand" aria-hidden="true"></span>
-    </button>
-    <button class="icon dock-btn" data-act="assets" title="资产库：管理生成结果与上传素材" aria-label="资产库">
-      <span class="ico" data-icon="material" aria-hidden="true"></span>
     </button>
     <span class="vsep"></span>
     <button class="icon dock-btn" data-act="all-tools" title="更多功能" aria-label="更多功能">
@@ -233,9 +233,11 @@
   <img id="lightboxImg" alt="" />
   <div id="lightboxVideoWrap" class="hidden">
     <video id="lightboxVideo" playsinline preload="metadata"></video>
-    <button id="lightboxVideoToggle" type="button" aria-label="播放视频" title="播放 / 暂停">▶</button>
-    <input id="lightboxVideoSeek" type="range" min="0" max="1000" value="0" aria-label="视频进度" />
-    <span id="lightboxVideoTime">0:00 / 0:00</span>
+    <div id="lightboxVideoControls" role="group" aria-label="视频播放控制">
+      <button id="lightboxVideoToggle" type="button" aria-label="播放视频" title="播放视频"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></button>
+      <input id="lightboxVideoSeek" type="range" min="0" max="1000" value="0" aria-label="视频进度" />
+      <span id="lightboxVideoTime">0:00 / 0:00</span>
+    </div>
   </div>
   <div id="lightboxInfo" class="hidden"></div>
   <button class="lb-btn lb-prev" type="button" title="上一张（←）">‹</button>
