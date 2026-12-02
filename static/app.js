@@ -3825,8 +3825,10 @@
         : g.size === 'custom'
           ? `${d.width}×${d.height} · ${g.batch}张`
           : `${aspLabel} · ${sizeLabel(g.size)} · ${g.batch}张`;
+      if (g.multiAngle && !n.dataURL) optSum.textContent = '跟随参考图 · 尺寸由工作流决定';
       optBtn.title = `画幅 / 清晰度 / 张数 / 种子（当前 ${aspLabel} · ${d.width}×${d.height} · ${g.batch} 张`
         + (g.seedMode === 'fixed' ? ` · 固定种子 ${g.seed == null ? '未填' : g.seed}` : ' · 每次随机种子') + '）';
+      if (g.multiAngle && !n.dataURL) optBtn.title = '多角度生成跟随参考图比例，完成后显示实际输出尺寸';
     };
     syncOpts();
     // 扩图拖锚点时要在不重建面板的前提下刷新这颗胶囊（重建立刻丢焦点/丢拖动）
@@ -4162,9 +4164,16 @@
       if (!prompt) throw new Error('提示词里只有 @ 引用，没有文字');
       if (g.smartHint) prompt = `${prompt}\n【位置参考】${g.smartHint}`;
       stage = '构建参数';
-      const built = buildGenGraph(graph, a.slots, dims, Number(g.batch) || 1, prompt, use.map((x) => x.name),
-        { mode: g.seedMode, value: g.seed }, a.autogrow);
-      if (wfNow?.category === 'upscale') built.graph = bypassUpscaleResize(built.graph);
+      const angleSeed = g.multiAngle ? planSeed({ mode: g.seedMode, value: g.seed }) : null;
+      const built = g.multiAngle
+        ? {
+          graph: buildMultiAngleGraph(graph, g.multiAngle, use[0]?.name, angleSeed.value),
+          seed: { ...angleSeed, keys: (a.slots || []).filter((slot) => slot.kind === 'seed').map((slot) => slot.key) },
+          refs: { count: 1 }, sized: false, batch: { value: 1, applied: false },
+        }
+        : buildGenGraph(graph, a.slots, dims, Number(g.batch) || 1, prompt, use.map((x) => x.name),
+          { mode: g.seedMode, value: g.seed }, a.autogrow);
+      if (wfNow?.category === 'upscale' && !g.multiAngle) built.graph = bypassUpscaleResize(built.graph);
       // 结果节点继承的参数在**提交这一刻**定格：扩图会在提交成功后把边框收起、尺寸档还回去，
       // 等结果回来再读 g.size，新节点继承到的就是原图那套尺寸了。
       const inheritSnap = {
@@ -4176,6 +4185,7 @@
         autoW: g.autoW, autoH: g.autoH, autoScale: g.autoScale,
         size: g.size, custom: g.custom ? { ...g.custom } : null,
         batch: Number(g.batch) || 1,
+        ...(g.multiAngle ? { multiAngle: { ...g.multiAngle } } : {}),
       };
       stage = '提交任务';
       const res = await postJson('/api/run', { graph: built.graph });
@@ -4236,11 +4246,12 @@
       // 裁切重绘：状态栏里的宽高是**裁剪框**的尺寸，不点明的话用户会以为出图变小了
       const maskNote = cropRect ? ' · 裁切重绘（贴回原位）' : '';
       g.pid = res.prompt_id;
-      g.status = `排队中 · ${dims.width}×${dims.height}${batchNote}${seedNote}${refNote}${pruneNote}${promptNote}${sizeNote}${styleNote}${maskNote}`;
+      const displayDims = g.multiAngle ? '跟随参考图' : `${dims.width}×${dims.height}`;
+      g.status = `排队中 · ${displayDims}${batchNote}${seedNote}${refNote}${pruneNote}${promptNote}${sizeNote}${styleNote}${maskNote}`;
       // 队列条目补上「多大、跑到哪一步」：条目在建的时候还不知道工作流吃不吃尺寸
       patchJob(g.job, {
         phase: 'queued', pid: res.prompt_id, progress: null, note: '',
-        wf: wfLabel(g.wf), dims: `${dims.width}×${dims.height}`,
+        wf: wfLabel(g.wf), dims: g.multiAngle ? '跟随参考图' : `${dims.width}×${dims.height}`,
       });
       refreshGenPanel(n);
       resetProgress(n);            // 新一轮开始，把上一次的数字清掉
@@ -4329,6 +4340,13 @@
             }
             return (it.stitched && imageSizeOf(n)) || { w: dims.width, h: dims.height };
           }));
+          const actualSize = g.multiAngle ? resultSizes[0] : null;
+          if (actualSize) {
+            const actual = { aspect: nearestAspect(actualSize.w, actualSize.h), aspectAuto: false,
+              size: 'custom', custom: { w: actualSize.w, h: actualSize.h } };
+            Object.assign(g, actual);
+            Object.assign(inheritSnap, actual);
+          }
           const born = hadImage ? spawnResultNodes(n, batchItems, inheritSnap, resultSizes) : [];
           if (!hadImage) {
             g.gallery = batchItems.slice();
@@ -4347,7 +4365,8 @@
           // 所以 gallery 也不再改——历史里存的是这一批的完整清单。
           pushRun(n, {
             at: Date.now(), prompt: rawPrompt || '', seed: built.seed ? built.seed.value : null,
-            w: dims.width, h: dims.height, batch: Number(g.batch) || 1, wf: g.wf || '',
+            w: actualSize ? actualSize.w : dims.width, h: actualSize ? actualSize.h : dims.height,
+            batch: Number(g.batch) || 1, wf: g.wf || '',
             // 风格记成和节点上一样的 {cat,i,cn}：派生 / 复现时能原样套回去，
             // 光记一个中文名就只能看了
             style: styleEntry && g.style ? { ...g.style } : null,
@@ -4366,6 +4385,7 @@
             flash(`提交了 ${short.want} 张，只回来 ${short.got} 张：工作流里某个节点把批量并成了一路`);
           }
           finishJob(g.job, 'done', `${imgs.length} 张`);
+          if (actualSize) patchJob(g.job, { dims: `${actualSize.w}×${actualSize.h}` });
           finishProgress(n);
           rerenderNode(n.id, true);
           // 重建之后再刷一次状态行：`buildGenPanel` 是在节点插进 #nodes **之前**跑的，
@@ -10582,6 +10602,7 @@
     // 每个节点一份独立对象：共享同一个 gen 会变成「改 A 的提示词，B 跟着变」
     const genOf = () => ({
       prompt: p.prompt || '',
+      ...(p.multiAngle ? { multiAngle: { ...p.multiAngle } } : {}),
       wf: p.wf || '',
       aspect: p.aspect || '1:1',
       aspectAuto: !!p.aspectAuto,
@@ -11216,6 +11237,7 @@
     // 否则刷新后图片节点只剩一张图，参数和多图切换全丢（运行态 busy/status 不存）
     gen: n.gen ? {
       prompt: n.gen.prompt, wf: n.gen.wf,
+      multiAngle: n.gen.multiAngle ? { ...n.gen.multiAngle } : undefined,
       // 视频生成参数与提示词一起随画布保存
       resolution: n.gen.resolution, duration: n.gen.duration, videoType: n.gen.videoType,
       reference: n.gen.reference || '',
@@ -14656,8 +14678,9 @@
   // 「哪些是立刻出结果、哪些要跑工作流、哪个只是存文件」。
   const IMG_TOOLS = [
     ['crop', '裁剪', 'crop', '拖一个框，裁出一张新的图片节点'],
-    ['rotate', '旋转', 'rotate', '旋转 90° / 180°，或水平 / 垂直翻转'],
+    ['rotate', '旋转', 'rotate', '拖拽图片四角自由旋转，支持翻转和实时预览'],
     ['color', '调色', 'palette', '亮度 / 对比度 / 饱和度 / 色温，实时预览'],
+    ['multiangle', '多角度', 'multiangle', '调整摄像机方位、角度和景别'],
     ['smart', '智能编辑', 'magic', '标出要改的地方 + 写一句要求，只改那里'],
     ['mask', '遮罩', 'brush', '涂出要重绘的区域，只改涂过的地方'],
     ['erase', '擦除', 'eraser', '涂掉不想要的东西，让模型用周围内容补全'],
@@ -14688,7 +14711,7 @@
     upscale: '以这张图为参考，输出分辨率更高、细节更精细的版本：补充皮肤、发丝、材质与织物的纹理，'
       + '构图、人物、光线与色调保持完全一致。',
     cutout: '把背景去掉，只保留主体：主体轮廓完整、边缘干净不生硬，不要裁掉肢体和细节；'
-      + '输出纯白背景（#FFFFFF），主体位置和比例保持原样。',
+      + '输出透明背景，主体位置和比例保持原样。',
     erase: '把涂过的区域里的东西去掉，用周围的背景、材质和光线自然补全，不要留下痕迹。',
     detext: '把涂过区域里的文字、水印和标识去掉，用背景纹理和光影自然补全，保持画面干净、不留痕迹。',
   };
@@ -14953,12 +14976,180 @@
     if (kind === 'crop') { openCrop(n); return; }
     if (kind === 'rotate') { openRotateMenu(n, btn); return; }
     if (kind === 'color') { openColorPanel(n); return; }
+    if (kind === 'multiangle') { openMultiAngle(n); return; }
     if (kind === 'outpaint') { toggleOutpaint(n); return; }
     if (kind === 'smart') { startSmartEdit(n); return; }
     if (kind === 'mask') { openMaskEditor(n); return; }
     if (kind === 'erase' || kind === 'detext') { openMaskEditor(n, { intent: kind }); return; }
     if (kind === 'download') { downloadImage(n); return; }
     createEditNode(n, kind);      // upscale / cutout
+  }
+
+  function buildMultiAngleGraph(graph, params, image, seed) {
+    const out = JSON.parse(JSON.stringify(graph));
+    const camera = Object.values(out).find((node) => node.class_type === 'QwenMultiangleCameraNode');
+    if (!camera) throw new Error('请选择含多角度摄像机节点的工作流');
+    if (!image) throw new Error('多角度生成需要一张参考图');
+    const { horizontal, vertical, zoom } = params;
+    if (![horizontal, vertical, zoom].every(Number.isFinite)
+      || horizontal < 0 || horizontal > 360 || vertical < -30 || vertical > 60 || zoom < 0 || zoom > 100) {
+      throw new Error('多角度参数超出范围，请重新调整');
+    }
+    Object.assign(camera.inputs, { horizontal_angle: horizontal % 360, vertical_angle: vertical, zoom: (100 - zoom) / 10 });
+    Object.values(out).forEach((node) => {
+      if (node.class_type === 'LoadImage') node.inputs.image = image;
+      if (node.class_type === 'KSampler') node.inputs.seed = seed;
+      if (node.class_type === 'KSamplerAdvanced' || node.class_type === 'RandomNoise') node.inputs.noise_seed = seed;
+    });
+    return out;
+  }
+
+  function openMultiAngle(n) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'multi-angle';
+    dialog.setAttribute('aria-labelledby', 'multiAngleTitle');
+    const presets = [
+      ['↘', '左上', 315, 30], ['↓', '上方', 0, 30], ['↙', '右上', 45, 30],
+      ['→', '左侧', 270, 0], ['·', '正面', 0, 0], ['←', '右侧', 90, 0],
+      ['↗', '左下', 315, -30], ['↑', '下方', 0, -30], ['↖', '右下', 45, -30],
+    ];
+    dialog.innerHTML = `
+      <header class="ma-header"><strong id="multiAngleTitle">多角度编辑</strong>
+        <div><button type="button" data-reset>重置参数 ↶</button>
+        <button type="button" data-close aria-label="关闭多角度编辑">×</button></div></header>
+      <div class="ma-body">
+        <div class="ma-preview" aria-label="摄像机方位示意">
+          <div class="ma-orbit" aria-label="拖动调整摄像机方位">
+            <div class="ma-scene">
+              <div class="ma-floor"></div>
+              ${[0, 30, 60, 90, 120, 150].map(angle => `<div class="ma-ring" style="transform: rotateY(${angle}deg)"></div>`).join('')}
+              ${[-60, -30, 0, 30, 60].map(angle => {
+                const radians = angle * Math.PI / 180;
+                return `<div class="ma-ring ma-latitude" style="transform: translateY(${-Math.sin(radians) * 128}px) rotateX(90deg) scale(${Math.cos(radians)})"></div>`;
+              }).join('')}
+              <div class="ma-photo"><img class="ma-image" alt="原图参考" draggable="false"><span class="ma-photo-back">原图背面</span></div>
+              <div class="ma-camera-arm">
+                <div class="ma-sight"></div>
+                <div class="ma-camera">
+                  <i class="ma-face ma-front"><span class="ma-lens"></span></i>
+                  <i class="ma-face ma-back"></i><i class="ma-face ma-left"></i>
+                  <i class="ma-face ma-right"></i><i class="ma-face ma-top"></i><i class="ma-face ma-bottom"></i>
+                </div>
+              </div>
+            </div>
+          </div>
+          <span class="ma-preview-note">拖动摄像机调整方位 · 原图参考</span>
+        </div>
+        <div class="ma-controls">
+          <fieldset><legend>摄像机方位</legend><div class="ma-presets">${presets.map(([arrow, label], i) =>
+            `<button type="button" data-preset="${i}" aria-pressed="false"><span aria-hidden="true">${arrow}</span>${label}</button>`).join('')}</div></fieldset>
+          <label class="ma-slider">水平 <output data-value="horizontal"></output>
+            <input aria-label="水平角度" name="horizontal" type="range" min="0" max="360" value="0">
+            <span class="ma-ticks"><span>0°</span><span>90°</span><span>180°</span><span>270°</span><span>360°</span></span></label>
+          <label class="ma-slider">垂直 <output data-value="vertical"></output>
+            <input aria-label="垂直角度" name="vertical" type="range" min="-30" max="60" value="0">
+            <span class="ma-ticks"><span>-30°</span><span>0°</span><span>30°</span><span>60°</span></span></label>
+          <label class="ma-slider">景别缩放 <output data-value="zoom"></output>
+            <input aria-label="景别缩放" name="zoom" type="range" min="0" max="100" value="50">
+            <span class="ma-ticks"><span>近</span><span>标准</span><span>远</span></span></label>
+          <footer class="ma-footer"><span role="status">使用多角度工作流生成</span><button type="button" data-generate>生成</button></footer>
+        </div>
+      </div>`;
+    dialog.querySelector('.ma-image').src = n.dataURL;
+    const horizontal = dialog.querySelector('[name="horizontal"]');
+    const vertical = dialog.querySelector('[name="vertical"]');
+    const zoom = dialog.querySelector('[name="zoom"]');
+    const previous = n.gen?.multiAngle;
+    if (previous) { horizontal.value = previous.horizontal; vertical.value = previous.vertical; zoom.value = previous.zoom; }
+    const camera = dialog.querySelector('.ma-camera');
+    const orbit = dialog.querySelector('.ma-orbit');
+    let drag = null;
+    orbit.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || drag) return;
+      event.preventDefault();
+      const rect = orbit.getBoundingClientRect();
+      const point = { x: event.clientX * 360 / rect.width, y: event.clientY * 360 / rect.width };
+      drag = { id: event.pointerId, x: point.x, y: point.y, h: Number(horizontal.value), v: Number(vertical.value) };
+      orbit.setPointerCapture(event.pointerId);
+      camera.classList.add('dragging');
+    });
+    orbit.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const rect = orbit.getBoundingClientRect();
+      const point = { x: event.clientX * 360 / rect.width, y: event.clientY * 360 / rect.width };
+      horizontal.value = ((Math.round(drag.h + point.x - drag.x) % 360) + 360) % 360;
+      vertical.value = Math.max(-30, Math.min(60, Math.round(drag.v - point.y + drag.y)));
+      update();
+    });
+    function endDrag(event) {
+      if (!drag || event.pointerId !== drag.id) return;
+      drag = null;
+      camera.classList.remove('dragging');
+      if (orbit.hasPointerCapture(event.pointerId)) orbit.releasePointerCapture(event.pointerId);
+    }
+    orbit.addEventListener('pointerup', endDrag);
+    orbit.addEventListener('pointercancel', endDrag);
+    orbit.addEventListener('lostpointercapture', endDrag);
+    function update() {
+      const h = Number(horizontal.value) % 360;
+      const v = Number(vertical.value);
+      dialog.querySelector('[data-value="horizontal"]').value = `${horizontal.value}°`;
+      dialog.querySelector('[data-value="vertical"]').value = `${v}°`;
+      dialog.querySelector('[data-value="zoom"]').value = Number(zoom.value) === 50 ? '标准' : `${zoom.value}%`;
+      dialog.querySelectorAll('[data-preset]').forEach((button, i) => {
+        button.setAttribute('aria-pressed', String(presets[i][2] === h && presets[i][3] === v));
+      });
+      const radius = 90 + Number(zoom.value) * 0.65;
+      // 摄像机沿球面环绕，镜头始终朝向中央图片，浏览器负责透视和深度遮挡。
+      dialog.querySelector('.ma-camera-arm').style.transform = `rotateY(${h}deg) rotateX(${v}deg)`;
+      camera.style.transform = `translateZ(${radius}px)`;
+      const sight = dialog.querySelector('.ma-sight');
+      sight.style.width = `${radius}px`;
+      sight.style.transform = 'rotateY(-90deg)';
+    }
+    dialog.querySelectorAll('input').forEach((input) => input.addEventListener('input', update));
+    dialog.querySelectorAll('[data-preset]').forEach((button, i) => {
+      button.onclick = () => { horizontal.value = presets[i][2]; vertical.value = presets[i][3]; update(); };
+    });
+    dialog.querySelector('[data-reset]').onclick = () => {
+      horizontal.value = 0; vertical.value = 0; zoom.value = 50; update();
+    };
+    dialog.querySelector('[data-close]').onclick = () => dialog.close();
+    dialog.querySelector('[data-generate]').onclick = async (event) => {
+      const button = event.currentTarget;
+      const status = dialog.querySelector('.ma-footer > span');
+      const params = { horizontal: Number(horizontal.value), vertical: Number(vertical.value), zoom: Number(zoom.value) };
+      button.disabled = true;
+      status.textContent = '准备多角度工作流…';
+      try {
+        await refreshWorkflows();
+        const workflow = pickWorkflowByHint(['228-2511多角度']);
+        if (!workflow) throw new Error('请先在工作流库导入「228-2511多角度」');
+        const graph = await loadGraphById(workflow);
+        buildMultiAngleGraph(graph, params, 'reference.png', 0);
+        if (!dialog.open) return;
+        if (getNode(n.id) !== n) throw new Error('原图已不在当前画布');
+        const sourceSize = imageSizeOf(n);
+        const result = addImageNode(n.x + nodeWidth(n) + 60, n.y, {
+          title: `多角度 · ${params.horizontal}° / ${params.vertical}° · ${n.title}`,
+          gen: { wf: workflow, prompt: `多角度：水平 ${params.horizontal}°，垂直 ${params.vertical}°`,
+            aspect: sourceSize ? nearestAspect(sourceSize.w, sourceSize.h) : (n.gen?.aspect || '1:1'),
+            multiAngle: params, extras: [n.id], batch: 1 },
+        });
+        selectOnly(result.id);
+        dialog.close();
+        await generateImage(result);
+      } catch (error) {
+        status.textContent = error.message;
+      } finally { button.disabled = false; }
+    };
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('pointerdown', (event) => event.stopPropagation());
+    dialog.addEventListener('wheel', (event) => event.stopPropagation());
+    dialog.addEventListener('keydown', (event) => event.stopPropagation());
+    document.body.appendChild(dialog);
+    update();
+    dialog.showModal();
   }
 
   // ================= 提示词节点的格式条 =================
@@ -15738,30 +15929,114 @@
     return cv;
   }
 
-  function rotateCanvas(img, deg, flip) {
-    const swap = Math.abs(deg) % 180 === 90;
-    const w = swap ? img.naturalHeight : img.naturalWidth;
-    const h = swap ? img.naturalWidth : img.naturalHeight;
+  function rotateCanvas(img, deg, flip = '') {
+    const radians = deg * Math.PI / 180;
+    const cos = Math.abs(Math.cos(radians)), sin = Math.abs(Math.sin(radians));
+    const w = Math.ceil(img.naturalWidth * cos + img.naturalHeight * sin - 1e-8);
+    const h = Math.ceil(img.naturalWidth * sin + img.naturalHeight * cos - 1e-8);
     const cv = canvasOf(w, h);
     const ctx = cv.getContext('2d');
     // 绕中心转：先挪到中心、再转、再把图画到「中心为原点」的位置上
     ctx.translate(w / 2, h / 2);
     ctx.rotate((deg * Math.PI) / 180);
-    if (flip === 'h') ctx.scale(-1, 1);
-    if (flip === 'v') ctx.scale(1, -1);
+    if (flip.includes('h')) ctx.scale(-1, 1);
+    if (flip.includes('v')) ctx.scale(1, -1);
     ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
     return cv;
   }
 
-  function openRotateMenu(n, btn) {
-    if (!btn) return;
-    openPopMenu(btn, [
-      ['右转 90°', () => applyRotate(n, 90)],
-      ['左转 90°', () => applyRotate(n, -90)],
-      ['旋转 180°', () => applyRotate(n, 180)],
-      ['水平翻转', () => applyRotate(n, 0, 'h')],
-      ['垂直翻转', () => applyRotate(n, 0, 'v')],
-    ], '旋转');
+  async function openRotateMenu(n, btn) {
+    if (document.querySelector('.rotate-editor')) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'rotate-editor';
+    dialog.setAttribute('aria-labelledby', 'rotateEditorTitle');
+    dialog.innerHTML = `<header><strong id="rotateEditorTitle">自由旋转</strong><button type="button" data-close aria-label="关闭自由旋转">×</button></header>
+      <div class="rotate-stage"><div class="rotate-frame"><img alt="旋转预览" draggable="false">${['nw', 'ne', 'sw', 'se'].map(corner =>
+        `<button type="button" class="rotate-corner ${corner}" aria-label="${{ nw: '左上', ne: '右上', sw: '左下', se: '右下' }[corner]}角旋转，方向键微调"></button>`).join('')}<i class="rotate-center"></i></div></div>
+      <div class="rotate-options"><label>角度 <input type="number" aria-label="旋转角度" min="-180" max="180" step="1" value="0"> °</label>
+        <button type="button" data-turn="-90">左转90°</button><button type="button" data-turn="90">右转90°</button>
+        <button type="button" data-flip="h" aria-pressed="false">水平翻转</button><button type="button" data-flip="v" aria-pressed="false">垂直翻转</button>
+        <button type="button" data-reset>重置</button></div>
+      <footer><span role="status">载入中…</span><button type="button" data-cancel>取消</button><button type="button" data-apply disabled>应用</button></footer>`;
+    const frame = dialog.querySelector('.rotate-frame');
+    const stage = dialog.querySelector('.rotate-stage');
+    const preview = dialog.querySelector('img');
+    const input = dialog.querySelector('input');
+    const status = dialog.querySelector('[role="status"]');
+    const apply = dialog.querySelector('[data-apply]');
+    let angle = 0, flip = '', image = null, drag = null, saving = false;
+    const normalize = value => ((value + 180) % 360 + 360) % 360 - 180;
+    const update = () => {
+      if (!image) return;
+      const diagonal = Math.hypot(image.naturalWidth, image.naturalHeight);
+      const scale = Math.max(0.01, Math.min((stage.clientWidth - 64) / diagonal, (stage.clientHeight - 64) / diagonal));
+      frame.style.width = `${image.naturalWidth * scale}px`;
+      frame.style.height = `${image.naturalHeight * scale}px`;
+      frame.style.transform = `translate(-50%, -50%) rotate(${angle}deg)`;
+      preview.style.transform = `scale(${flip.includes('h') ? -1 : 1}, ${flip.includes('v') ? -1 : 1})`;
+      input.value = String(angle);
+      status.textContent = '拖拽任一角旋转 · Enter应用 · Esc取消';
+    };
+    stage.addEventListener('pointerdown', event => {
+      if (saving || !image || event.button !== 0 || !event.target.closest('.rotate-corner')) return;
+      event.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
+      drag = { id: event.pointerId, cx, cy, start: Math.atan2(event.clientY - cy, event.clientX - cx), angle };
+      stage.setPointerCapture(event.pointerId);
+    });
+    stage.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const delta = Math.atan2(event.clientY - drag.cy, event.clientX - drag.cx) - drag.start;
+      angle = normalize(Math.round(drag.angle + delta * 180 / Math.PI));
+      update();
+    });
+    const endDrag = event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      drag = null;
+      if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+    };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => stage.addEventListener(type, endDrag));
+    input.oninput = () => { if (saving || !Number.isFinite(input.valueAsNumber)) return; angle = normalize(input.valueAsNumber); update(); };
+    dialog.querySelectorAll('[data-turn]').forEach(button => { button.onclick = () => { angle = normalize(angle + Number(button.dataset.turn)); update(); }; });
+    dialog.querySelectorAll('[data-flip]').forEach(button => { button.onclick = () => {
+      const axis = button.dataset.flip;
+      flip = flip.includes(axis) ? flip.replace(axis, '') : flip + axis;
+      button.setAttribute('aria-pressed', String(flip.includes(axis))); update();
+    }; });
+    dialog.querySelector('[data-reset]').onclick = () => {
+      angle = 0; flip = ''; dialog.querySelectorAll('[data-flip]').forEach(button => button.setAttribute('aria-pressed', 'false')); update();
+    };
+    const close = () => { if (!saving) dialog.close(); };
+    dialog.querySelector('[data-close]').onclick = close;
+    dialog.querySelector('[data-cancel]').onclick = close;
+    apply.onclick = async () => {
+      if (!image || saving) return;
+      if (!angle && !flip) { close(); return; }
+      saving = true; apply.disabled = true;
+      dialog.querySelectorAll('.rotate-options button, .rotate-options input').forEach(control => { control.disabled = true; });
+      status.textContent = '正在保存…';
+      try { await applyRotate(n, angle, flip); saving = false; close(); }
+      catch (error) { saving = false; apply.disabled = false; status.textContent = error.message; dialog.querySelectorAll('.rotate-options button, .rotate-options input').forEach(control => { control.disabled = false; }); }
+    };
+    dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+    dialog.addEventListener('keydown', event => {
+      event.stopPropagation();
+      if (event.key === 'Enter') { event.preventDefault(); apply.click(); }
+      if (event.target.closest('.rotate-corner') && ['ArrowLeft', 'ArrowRight'].includes(event.key) && !saving) {
+        event.preventDefault(); angle = normalize(angle + (event.key === 'ArrowRight' ? 1 : -1)); update();
+      }
+    });
+    dialog.addEventListener('pointerdown', event => event.stopPropagation());
+    dialog.addEventListener('wheel', event => event.stopPropagation());
+    const observer = new ResizeObserver(update);
+    dialog.addEventListener('close', () => { observer.disconnect(); dialog.remove(); if (btn?.isConnected) btn.focus(); }, { once: true });
+    document.body.appendChild(dialog); dialog.showModal(); observer.observe(stage);
+    try {
+      image = await loadImageEl(n.dataURL);
+      if (!dialog.open) return;
+      preview.src = n.dataURL; apply.disabled = false; update();
+    } catch { status.textContent = '图片加载失败，请关闭后重试'; }
   }
 
   // 编辑产物（旋转 / 调色 / 裁剪）先落盘，节点里只存地址。
@@ -15778,8 +16053,7 @@
   }
 
   async function applyRotate(src, deg, flip = '') {
-    let img;
-    try { img = await loadImageEl(src.dataURL); } catch { flash('图片加载失败，没法旋转'); return; }
+    const img = await loadImageEl(src.dataURL);
     const cv = rotateCanvas(img, deg, flip);
     const n = addImageNode(src.x + nodeWidth(src) + 60, src.y, {
       dataURL: await persistEditedImage(cv, 'rotate'),

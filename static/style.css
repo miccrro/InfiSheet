@@ -1,3 +1,95 @@
+.rotate-editor { box-sizing: border-box; width: min(800px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); }
+.rotate-editor::backdrop { background: #000a; }
+.rotate-editor header, .rotate-editor footer, .rotate-options { display: flex; align-items: center; gap: 8px; }
+.rotate-editor header { justify-content: space-between; margin-bottom: 12px; }
+.rotate-editor button, .rotate-options input { color: var(--text); font: inherit; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+.rotate-editor button { cursor: pointer; }
+.rotate-editor button:disabled { cursor: default; opacity: 0.5; }
+.rotate-editor button:focus-visible, .rotate-options input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.rotate-editor [data-close] { border: 0; background: transparent; font-size: 20px; }
+.rotate-stage { position: relative; height: min(50dvh, 420px); min-height: 200px; background-color: var(--bg); background-image: linear-gradient(45deg, #ffffff08 25%, transparent 25%, transparent 75%, #ffffff08 75%), linear-gradient(45deg, #ffffff08 25%, transparent 25%, transparent 75%, #ffffff08 75%); background-size: 24px 24px; background-position: 0 0, 12px 12px; border-radius: 8px; touch-action: none; user-select: none; }
+.rotate-frame { position: absolute; left: 50%; top: 50%; outline: 1px solid var(--accent); }
+.rotate-frame img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.rotate-frame .rotate-corner { position: absolute; width: 24px; height: 24px; padding: 0; background: transparent; border: 0; border-radius: 0; cursor: grab; touch-action: none; }
+.rotate-corner::after { content: ''; position: absolute; inset: 7px; border: 1px solid var(--accent); background: var(--text); }
+.rotate-corner:active { cursor: grabbing; }
+.rotate-corner.nw { left: -12px; top: -12px; }
+.rotate-corner.ne { right: -12px; top: -12px; }
+.rotate-corner.sw { left: -12px; bottom: -12px; }
+.rotate-corner.se { right: -12px; bottom: -12px; }
+.rotate-center { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; transform: translate(-50%, -50%); border: 1px solid var(--accent); border-radius: 50%; pointer-events: none; }
+.rotate-options { flex-wrap: wrap; margin: 12px 0; }
+.rotate-options label { white-space: nowrap; }
+.rotate-options input { width: 64px; }
+.rotate-options button[aria-pressed="true"] { border-color: var(--accent); }
+.rotate-editor footer { justify-content: flex-end; }
+.rotate-editor [role="status"] { margin-right: auto; font-size: 12px; color: var(--dim); }
+.rotate-editor [data-apply] { background: var(--text); color: var(--bg); }
+
+.multi-angle {
+  width: min(800px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+  box-sizing: border-box; padding: 16px; overflow: auto;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+}
+.multi-angle::backdrop { background: #0009; }
+.ma-header, .ma-header > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ma-header { margin-bottom: 16px; }
+.multi-angle button { font: inherit; color: var(--text); cursor: pointer; }
+.ma-header button { background: transparent; border: 0; padding: 8px; }
+.ma-header [data-close] { font-size: 20px; }
+.ma-body { display: grid; grid-template-columns: 1.1fr 1fr; gap: 24px; }
+.ma-preview { position: relative; min-height: 400px; display: grid; place-items: center; background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; }
+.ma-orbit { width: 100%; max-width: 360px; aspect-ratio: 1; perspective: 700px; cursor: grab; touch-action: none; user-select: none; }
+.ma-orbit:active { cursor: grabbing; }
+.ma-scene { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotateX(-18deg) rotateY(-25deg); }
+.ma-scene, .ma-camera-arm, .ma-camera, .ma-photo { transform-style: preserve-3d; }
+.ma-scene * { box-sizing: border-box; pointer-events: none; }
+.ma-ring { position: absolute; width: 256px; height: 256px; left: -128px; top: -128px; border: 1px solid #75757555; border-radius: 50%; }
+.ma-latitude { border-color: #8d8d8d66; }
+.ma-floor { position: absolute; width: 280px; height: 280px; left: -140px; top: -140px; transform: translateY(132px) rotateX(90deg); border: 1px solid var(--line); background: radial-gradient(ellipse, #0007, transparent 70%), repeating-linear-gradient(0deg, transparent 0 27px, #ffffff08 27px 28px), repeating-linear-gradient(90deg, transparent 0 27px, #ffffff08 27px 28px); }
+.ma-photo { position: absolute; width: 84px; height: 112px; left: -42px; top: -56px; }
+.ma-image, .ma-photo-back { position: absolute; inset: 0; width: 100%; height: 100%; border: 2px solid #d0d0d0; border-radius: 6px; backface-visibility: hidden; }
+.ma-image { object-fit: contain; background: var(--panel); transform: translateZ(2px); }
+.ma-photo-back { display: grid; place-items: center; transform: rotateY(180deg) translateZ(2px); background: var(--line); color: var(--dim); font-size: 12px; }
+.ma-camera-arm { position: absolute; width: 0; height: 0; }
+.ma-camera { position: absolute; width: 0; height: 0; }
+.ma-face { position: absolute; left: -18px; top: -13px; width: 36px; height: 26px; border: 1px solid #c1c7ce; background: #626870; backface-visibility: hidden; }
+.ma-front { transform: rotateY(180deg) translateZ(18px); display: grid; place-items: center; background: #4a5058; }
+.ma-back { transform: translateZ(18px); background: #343b43; }
+.ma-back::after { content: ''; position: absolute; inset: 4px; border: 1px solid #8995a0; border-radius: 2px; background: #171e27; }
+.ma-left { transform: rotateY(-90deg) translateZ(18px); }
+.ma-right { transform: rotateY(90deg) translateZ(18px); }
+.ma-top, .ma-bottom { height: 36px; top: -18px; }
+.ma-top { transform: rotateX(90deg) translateZ(13px); background: #9299a1; }
+.ma-bottom { transform: rotateX(-90deg) translateZ(13px); background: #353b43; }
+.ma-lens { width: 19px; height: 19px; border: 3px solid #aab2bb; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #a1c9e0, #182b3a 45%, #080c12 65%); }
+.ma-sight { position: absolute; left: 0; top: -1px; height: 2px; transform-origin: left center; background: repeating-linear-gradient(90deg, #acc9e999 0 4px, transparent 4px 8px); }
+.ma-preview-note { position: absolute; bottom: 16px; color: var(--dim); font-size: 12px; }
+.ma-controls { display: flex; flex-direction: column; gap: 24px; }
+.ma-controls fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.ma-controls legend { margin-bottom: 12px; padding: 0; }
+.ma-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ma-presets button { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; }
+.ma-presets button:hover { background: var(--panel-2); }
+.ma-presets button[aria-pressed="true"] { background: var(--line); border-color: var(--dim); }
+.ma-presets button > span { color: var(--dim); }
+.ma-slider { display: block; }
+.ma-slider output { float: right; color: var(--dim); }
+.ma-slider input { display: block; width: 100%; margin: 12px 0 4px; accent-color: var(--text); cursor: pointer; }
+.ma-ticks { display: flex; justify-content: space-between; color: var(--dim); font-size: 11px; }
+.ma-footer { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: auto; }
+.ma-footer > span { color: var(--dim); font-size: 12px; }
+.ma-footer button { padding: 8px 24px; border: 0; border-radius: 8px; background: var(--text); color: var(--bg); }
+.ma-footer button:disabled { opacity: 0.5; cursor: not-allowed; }
+.multi-angle button:focus-visible, .multi-angle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 640px) {
+  .ma-body { grid-template-columns: 1fr; gap: 16px; }
+  .ma-preview { min-height: 240px; }
+  .ma-orbit { max-width: 240px; }
+  .ma-scene { transform: scale(0.72) rotateX(-18deg) rotateY(-25deg); }
+  .ma-controls { gap: 20px; }
+}
+
 :root {
   color-scheme: dark;   /* 让原生 select 弹层/滚动条用暗色，避免白底蓝条 */
   /* 取色：中性灰底 + 26/31/38 三档面板 */
@@ -3059,6 +3151,12 @@ button.primary:hover,
    永远不小于自己名字的宽度，真长到一行放不下时由底栏的 wrap 把参数和生成键挪到下一行，
    也不把名字切开。 */
 .gen-bar .gensel.wfsel { flex: 0 1 auto; min-width: fit-content; max-width: 100%; }
+/* 图片参数栏给工作流固定名额，长名称省略，生成键始终留在同一行。 */
+.generation-node.image .gen-bar { flex-wrap: nowrap; }
+.generation-node.image .gen-bar .gensel.wfsel {
+  box-sizing: border-box; flex: 0 0 180px; width: 180px; min-width: 0; max-width: 35%;
+}
+.generation-node.image .gen-bar .gensel.optsel { flex: 1 1 auto; min-width: 0; }
 .gen-bar .gensel.video-type-control { flex: 0 0 auto; }
 /* 还没选工作流：这一格是「空着的」，不是「选中了某个」。
    以前 setLabel 会退到列表第一项，界面上写着「Krea2 · 文生图」，用户从没选过却以为在用它。
