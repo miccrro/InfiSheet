@@ -3776,7 +3776,8 @@
       (v) => {
         g.wf = v;
         delete g.wfMaskBack;      // 用户自己选了，之前那次「换走」就不用还了
-        wfBox.classList.toggle('is-empty', !v);
+        // 保存内联图片可能在菜单打开期间重建面板；更新当前 DOM，不能只改旧按钮。
+        paintWfChip(n);
         queueSave();
         commit();
       },
@@ -6187,8 +6188,8 @@
     const thumbURL = (item) => {
         const u = String(item.url || '');
         if (item.kind === 'video') return u;
-        // 画布上的图是 dataURL，服务端缩不了，直接用；其余走缩略图接口
-        if (!u.startsWith('/api/')) return u;
+        // 缩略图接口只支持资产文件和 ComfyUI 产物；本地编辑图片直接用原地址。
+        if (!u.startsWith('/api/assets/file?') && !u.startsWith('/api/view?')) return u;
         return `/api/thumb?w=320&src=${encodeURIComponent(u)}`;
       };
 
@@ -11077,6 +11078,7 @@
     const p = promptOf(n);
     return {
       prompt: p.text,
+      shared: true,
       rows: [
         ['来源', g.wf ? '生成' : (n && (n.filename || n.uploaded) ? '上传' : '画布')],
         ['工作流', (g.wf || '').replace(/^preset:/, '')],
@@ -11135,7 +11137,7 @@
     if (lbList) {
       lbList = lbList.map((item, itemIndex) => ({
         ...item,
-        detailInfo: item.detailInfo || (info && (itemIndex === lbIdx || info.actions?.length)
+        detailInfo: item.detailInfo || (info && (info.shared || itemIndex === lbIdx || info.actions?.length)
           ? info : assetImageInfo(item)),
       }));
     }

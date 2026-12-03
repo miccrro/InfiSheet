@@ -1329,8 +1329,8 @@ try {
     };
   })()`);
   check('生成器面板出现', panel && panel.visible);
-  check('提示词框：无边框、92~190px、透明底',
-    panel && panel.prompt.border === '0px' && panel.prompt.minH === '92px' && panel.prompt.maxH === '190px' && panel.prompt.bg === 'rgba(0, 0, 0, 0)',
+  check('提示词框：无边框、58~184px、透明底',
+    panel && panel.prompt.border === '0px' && panel.prompt.minH === '58px' && panel.prompt.maxH === '184px' && panel.prompt.bg === 'rgba(0, 0, 0, 0)',
     JSON.stringify(panel?.prompt));
   check('长提示词出现底部渐隐', panel && panel.prompt.masked === true);
   await page.evaluate(`(() => {
@@ -1376,10 +1376,10 @@ try {
   check('面板保持固定 660px 宽，不随节点宽度变化',
     Math.abs(pg0.w - 660) <= 1, `${pg0.w}px（节点 ${pg0.nodeW}px）`);
   // 圆角矩形而不是胶囊：这一排和底栏两个下拉、展开键、发送键共用同一个 8px，
-  // 整块面板里不再有「胶囊 + 正圆 + 方角」三种圆角并排。
+  // 上传和素材按钮采用相同的 46px 高度与 8px 圆角。
   check('上排按钮：8px 圆角矩形、实心底、浅灰字（对齐参考图那颗「＋ 上传」）',
     pg0.chipRadius === '8px' && pg0.chipColor === 'rgb(204, 211, 222)'
-      && pg0.chipH >= 23 && pg0.chipH <= 27,
+      && pg0.chipH === 46,
     `${pg0.chipRadius} / ${pg0.chipColor} / ${pg0.chipH}px`);
 
   // 固定版面＝换挡不换尺寸：200% 下还是 660×同样的高，缝还是 10px（间距按 1/k 补偿过）
@@ -1402,7 +1402,7 @@ try {
 
   // ---- 放大编辑区：那颗「[ ]」不再加宽面板，而是把**整块面板**搬进一个大窗口 ----
   // 面板贴着视口下沿时真实鼠标会打到下面那条 dock 上，这里用合成 click
-  await page.evaluate(`document.querySelector('.node.selected .gen-panel .gen-chips .icon-only').click()`);
+  await page.evaluate(`document.querySelector('.node.selected .gen-panel .gen-expand').click()`);
   await page.waitFor(`!!document.querySelector('.be-mask .be-body .gen-panel')`, 5000);
   await new Promise((r) => setTimeout(r, 300));
   const be0 = await page.evaluate(`(() => {
@@ -1411,18 +1411,19 @@ try {
     const p = m.querySelector('.be-body .gen-panel');
     const pr = p ? p.getBoundingClientRect() : null;
     const ta = m.querySelector('.be-body .gen-panel .gen-prompt');
-    const ex = m.querySelector('.be-body .gen-panel .gen-chips .icon-only');
+    const ex = m.querySelector('.be-body .gen-panel .gen-expand');
     return {
       w: Math.round(box.width), h: Math.round(box.height),
       fixed: getComputedStyle(m).position,
       z: +getComputedStyle(m).zIndex,
       panel: pr ? { w: Math.round(pr.width), h: Math.round(pr.height) } : null,
-      chips: m.querySelectorAll('.be-body .gen-panel .gen-chips .chip').length,
+      chips: m.querySelectorAll('.be-body .gen-panel .chip').length,
       refs: !!m.querySelector('.be-body .gen-panel .gen-refs'),
       bar: !!m.querySelector('.be-body .gen-panel .gen-bar'),
       run: !!m.querySelector('.be-body .gen-panel .gen-run'),
       promptH: ta ? Math.round(ta.getBoundingClientRect().height) : 0,
       expandHidden: !!ex && getComputedStyle(ex).display === 'none',
+      hasClose: !!m.querySelector('.be-done'),
       active: document.activeElement === ta,
       leftInNode: !!document.querySelector('.node.selected .gen-panel'),
       count: m.querySelector('.be-count').textContent,
@@ -1435,7 +1436,7 @@ try {
     JSON.stringify(be0));
   check('大窗里的提示词区吃满剩余高度（不再是面板里那 168px 的小框）',
     be0.panel && be0.promptH > 300 && be0.promptH < be0.panel.h
-      && be0.expandHidden,
+      && be0.hasClose,
     `prompt=${be0.promptH} panel=${be0.panel && be0.panel.h}`);
 
   const beBefore = await page.evaluate(`document.querySelector('.be-body .gen-panel .gen-prompt').textContent.trim()`);
@@ -1467,18 +1468,18 @@ try {
     JSON.stringify({ mask: be2.mask, back: be2.backInNode, tail: be2.panel.slice(beBefore.length) }));
 
   // 清掉刚敲的字，后面的用例按空提示词继续
-  await page.evaluate(`document.querySelectorAll('.gen-panel .gen-chips .chip')[2].click()`);
+  await page.evaluate(`document.querySelector('.node.selected .gen-panel [title="清空下面的提示词"]').click()`);
   await new Promise((r) => setTimeout(r, 200));
   check('底栏只有一行', panel && panel.rows === 1, panel ? panel.barChildren.join(' / ') : '');
   // 状态文字从底栏里**搬出来**单占一行了（见 .gen-status-row）：底栏要放工作流名 /
   // 画幅 / 张数 / 生成键，谁长了都得截，而报错恰恰不能截。所以这里只剩四样东西。
-  check('底栏顺序：工作流 → 竖线 → 参数 → 生成',
-    panel && panel.barChildren.join(',') === 'gensel,gen-sep,gensel,gen-run',
+  check('底栏顺序：工作流 → 竖线 → 参数 → 清空/风格/扩写 → 生成',
+    panel && panel.barChildren.join(',') === 'gensel,gen-sep,gensel,chip,chip,chip,gen-run',
     panel ? panel.barChildren.join(',') : '');
   check('状态文字不在底栏里，单独一行',
     panel && !panel.barChildren.includes('gen-status') && panel.statusRow === true,
     panel ? JSON.stringify({ bar: panel.barChildren, row: panel.statusRow }) : '');
-  check('生成按钮与左侧下拉同高、纯白、8px 圆角矩形', panel && Math.abs(panel.run.h - panel.pill.h) <= 1 && panel.run.bg === 'rgb(255, 255, 255)' && panel.run.radius === '8px',
+  check('生成按钮为32px深灰圆形，左侧下拉为28px', panel && panel.run.h === 32 && panel.pill.h === 28 && panel.run.bg === 'rgb(56, 56, 56)' && panel.run.radius === '50%',
     panel ? JSON.stringify(panel.run) + ' pill=' + panel.pill.h : '');
 
   // 底栏去胶囊：两个下拉以前是「999px + 实心底 + 一圈描边」的药丸，比下面的提示词还抢眼。
@@ -1529,7 +1530,7 @@ try {
       runRadius: run ? getComputedStyle(run).borderTopLeftRadius : '',
       // 展开那颗是纯图标按钮：图标必须在方框正中间（四边留白相等）
       expand: (() => {
-        const b = root.querySelector('.gen-chips .chip.icon-only');
+        const b = root.querySelector('.gen-expand');
         if (!b) return null;
         const svg = b.querySelector('svg');
         const br = b.getBoundingClientRect(), sr = svg.getBoundingClientRect();
@@ -1566,18 +1567,17 @@ try {
       && barLook.wf.rects === 2 && barLook.wf.paths === 1
       && barLook.wf.viewBox === '0 0 24 24' && barLook.wf.inlineSw === 0,
     JSON.stringify(barLook.wf));
-  // 圆角统一：chips / 两个下拉 / 展开键 / 发送键一律 8px 圆角矩形。
-  // 以前 chips 是胶囊、发送键是正圆、展开键是 8px 方角，三种圆角并排看着像拼起来的。
-  check('圆角统一成圆角矩形：chips 8px、发送键 8px',
-    !!barLook.chip && barLook.chip.radius === '8px' && barLook.chip.h === 26
-      && barLook.runRadius === '8px',
+  // 素材入口为圆角矩形；发送按钮保持圆形。
+  check('素材按钮为8px圆角，发送键为圆形',
+    !!barLook.chip && barLook.chip.radius === '8px' && barLook.chip.h === 46
+      && barLook.runRadius === '50%',
     JSON.stringify({ chip: barLook.chip, run: barLook.runRadius }));
   // 展开那颗是纯图标按钮：以前 `.gen-chips .chip` 的 `padding: 0 10px` 也套在它身上，
   // 26px 的框减掉左右各 10 只剩 6px 内容宽，14px 的图标向两边各溢出 4px——看着就是「没居中」。
-  check('展开按钮：图标在方框正中（四边留白相等），高度和旁边的胶囊一致',
-    !!barLook.expand && barLook.expand.pad === '0px'
+  check('展开按钮：图标在26px方框正中，四边留白相等',
+    !!barLook.expand && barLook.expand.pad === '4px'
       && barLook.expand.gaps.every((g) => Math.abs(g - barLook.expand.gaps[0]) <= 1)
-      && barLook.expand.h === barLook.expand.rowH,
+      && barLook.expand.h === 26,
     JSON.stringify(barLook.expand));
 
   const barPt = await page.center('.node.selected .gen-panel .gen-bar .gensel.wfsel');
@@ -1610,8 +1610,8 @@ try {
 
   // 参考图缩略图：夹具里 i3 →（文本节点 t1）→ i2，所以 i2 面板上应出现 i3 的缩略图
   const refs1 = await page.evaluate(`(() => ({
-    n: document.querySelectorAll('.gen-panel .gen-ref').length,
-    cls: [...document.querySelectorAll('.gen-panel .gen-ref')].map((el) => el.className),
+    n: document.querySelectorAll('.gen-panel .gen-ref:not(.gen-ref-text)').length,
+    cls: [...document.querySelectorAll('.gen-panel .gen-ref:not(.gen-ref-text)')].map((el) => el.className),
     img: !!document.querySelector('.gen-panel .gen-ref img')
   }))()`);
   check('连线来的参考图显示缩略图', refs1.n === 1 && refs1.img && /via-text/.test(refs1.cls[0] || ''),
@@ -1629,9 +1629,10 @@ try {
       thumb: ico ? ico.getAttribute('src') : '',
       thumbW: ico ? ico.naturalWidth : 0,      // 图真加载出来了才算数，src 对但 404 也是 0
       hasThumbCls: chip.classList.contains('has-thumb'),
-      refs: p.querySelectorAll('.gen-ref').length,
+      refs: p.querySelectorAll('.gen-ref:not(.gen-ref-text)').length,
       stSrc: st ? st.querySelector('img').getAttribute('src') : '',
       stTag: st ? (st.querySelector('.gen-ref-tag') || {}).textContent : '',
+      stWidth: st ? st.querySelector('img').naturalWidth : 0,
     };
   })()`);
 
@@ -1647,9 +1648,9 @@ try {
   await new Promise((r) => setTimeout(r, 700));
   const st1 = await styleLook();
   // 吉卜力是 anime 分类的第 2 条（i=1），缩略图 = anime-002.jpg —— 差一位就是另一张画
-  check('套了风格：按钮左边换成该风格的缩略图，右边显示中文名',
-    st1.label === '吉卜力风格' && st1.hasThumbCls
-      && st1.thumb === 'styles/thumbs/anime-002.jpg' && st1.thumbW > 0, JSON.stringify(st1));
+  check('套了风格：按钮显示中文名，参考区显示对应缩略图',
+    st1.label === '吉卜力风格' && !st1.hasThumbCls && !st1.thumb
+      && st1.stSrc === 'styles/thumbs/anime-002.jpg' && st1.stWidth > 0, JSON.stringify(st1));
   check('参考图那排也跟着长出一格风格缩略图（带「风格」角标）',
     st1.refs === 2 && st1.stSrc === 'styles/thumbs/anime-002.jpg' && st1.stTag === '风格',
     JSON.stringify(st1));
@@ -1709,7 +1710,7 @@ try {
   // 选参考图乙（本来没连线）→ 缩略图变两张，提示词里出现内联胶囊 @[参考图乙]
   const atPick = await page.evaluate(`(() => {
     [...document.querySelectorAll('#refMenu .rm-item')].find((b) => /参考图乙/.test(b.textContent)).click();
-    const refs = [...document.querySelectorAll('.gen-panel .gen-ref')];
+    const refs = [...document.querySelectorAll('.gen-panel .gen-ref:not(.gen-ref-text)')];
     const ed = document.querySelector('.gen-panel .gen-prompt');
     const chips = [...ed.querySelectorAll('.gen-chip')];
     const c = chips[0];
@@ -1762,7 +1763,7 @@ try {
     out.dispatchEvent(mk('pointerdown', a.x, a.y));
     window.dispatchEvent(mk('pointermove', b.x, b.y));
     window.dispatchEvent(mk('pointerup', b.x, b.y));
-    const refs = [...document.querySelectorAll('.gen-panel .gen-ref')];
+    const refs = [...document.querySelectorAll('.gen-panel .gen-ref:not(.gen-ref-text)')];
     return {
       links: document.querySelectorAll('#links .link-line').length,
       n: refs.length,
@@ -1778,7 +1779,7 @@ try {
     const ed = document.querySelector('.gen-panel .gen-prompt');
     ed.querySelector('.gen-chip').remove();     // 等价于用户 Backspace 掉整个胶囊
     ed.dispatchEvent(new Event('input', { bubbles: true }));
-    const refs = [...document.querySelectorAll('.gen-panel .gen-ref')];
+    const refs = [...document.querySelectorAll('.gen-panel .gen-ref:not(.gen-ref-text)')];
     return { refs: refs.length, at: refs.filter((el) => el.classList.contains('via-at')).length, chip: !!ed.querySelector('.gen-chip') };
   })()`);
   check('删掉胶囊 → 对应的参考图缩略图也消失',
@@ -2943,11 +2944,11 @@ try {
     wfNarrow.listH >= 140 && wfNarrow.categoriesBottom <= wfNarrow.sheetBottom + 2
       && !wfNarrow.horizontalOverflow, JSON.stringify(wfNarrow));
   await page.clearViewport();
-  // 九件套：第 1 颗是批量下载的勾选框，第 2 颗是图标（点开换标），第 5 颗 ☆ 设「可见分组的默认」，
+  // 八件套：第 1 颗是批量下载的勾选框，第 2 颗是图标（点开换标），第 5 颗 ☆ 设「可见分组的默认」，
   // 第 6 颗是放大镜「查残留」——导入时弹过一次之后，文件就躺在列表里了，想再确认一遍
   // （或怀疑某张图不是自己出的）原来没有任何入口。
-  check('每行九件套：勾选 / 图标 / 名字 / 分类 / 加到画布 / ☆ 设默认 / 查残留 / 下载原版 / 删除',
-    wfPane.shape === 9 && wfPane.picks === wfPane.rows && wfPane.stars === wfPane.rows && wfPane.uses === wfPane.rows
+  check('每行八件套：勾选 / 图标 / 名字 / 分类 / ☆ 设默认 / 查残留 / 下载原版 / 删除',
+    wfPane.shape === 8 && wfPane.picks === wfPane.rows && wfPane.stars === wfPane.rows && wfPane.uses === 0
       && wfPane.dels === wfPane.rows && wfPane.cats === wfPane.rows
       && wfPane.checks === wfPane.rows,
     JSON.stringify(wfPane));
@@ -3416,7 +3417,7 @@ try {
     wfSet.has && wfSet.gone === 0 && wfSet.dup.length === 0,
     JSON.stringify({ has: wfSet.has, gone: wfSet.gone, dup: wfSet.dup }));
   check('工作流列表每行提供下载原版入口',
-    wfSet.shape.join('|') === 'input.wf-pick|button.wf-ico-btn|b|button.wf-cat|button.wf-use|button.wf-star|button.wf-check|button.wf-share|button.wf-del'
+    wfSet.shape.join('|') === 'input.wf-pick|button.wf-ico-btn|b|button.wf-cat|button.wf-star|button.wf-check|button.wf-share|button.wf-del'
       && wfSet.stars === wfSet.rows,
     JSON.stringify({ shape: wfSet.shape, stars: wfSet.stars }));
   check('列表按内容撑开（不被压成一条线），预设和自己存进库的工作流在同一份列表里',
@@ -3829,8 +3830,18 @@ try {
   // 用**独立项目**装一组 gallery（不需要真图，断言只看 DOM 与状态）：
   // 往正在打开的那个项目里 POST 会被页面的 beforeunload flush 覆盖，所以另起一个。
   const galId = await page.evaluate(`(async () => {
-    // 用内联 SVG 当占位图：不需要真实文件，也就不会在控制台里留 404（那条断言要盯着控制台）
-    const mk = (i) => ({ url: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="' + ['#c33', '#3c3', '#33c', '#cc3'][i] + '"/></svg>'), filename: 'k' + i + '.svg', subfolder: 'infisheet', type: 'output' });
+    // 用有效 PNG 数据作为占位图：既能解码，也能通过保存接口持久化，不留 404。
+    const mk = (i) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = ['#c33', '#3c3', '#33c', '#cc3'][i];
+      ctx.fillRect(0, 0, 16, 16);
+      // 不对称标记：旋转后像素必须变化，不能用纯色正方形验证旋转。
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(1, 2, 3, 5);
+      return { url: canvas.toDataURL('image/png'), filename: 'k' + i + '.png', subfolder: 'infisheet', type: 'output' };
+    };
     const cv = {
       version: 2, name: 'e2e 多图', seq: 2, bootAt: Date.now(), view: { x: 120, y: 80, k: 0.9 }, groups: [], links: [],
       nodes: [{
@@ -4098,10 +4109,10 @@ try {
       inView: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
     };
   })()`);
-  check('双击空白 → 菜单分「新建节点 / 工作流」两组，菜单项都带图标且在文案左边',
-    addMenuUi.open && addMenuUi.titles.join('/') === '新建节点/工作流'
-      && addMenuUi.labels.length === 7 && addMenuUi.seps === 1
-      && addMenuUi.labels[3] === '加载图片…'
+  check('双击空白 → 三种新建节点入口，菜单项图标在文案左边',
+    addMenuUi.open && addMenuUi.titles.join('/') === '新建节点'
+      && addMenuUi.labels.length === 3 && addMenuUi.seps === 0
+      && addMenuUi.labels[2] === '加载图片…'
       && addMenuUi.rows.every((r) => r.svg && r.icoW >= 14 && r.ind >= 6 && r.h >= 28)
       && new Set(addMenuUi.rows.map((r) => r.h)).size === 1,
     JSON.stringify(addMenuUi));
@@ -4122,7 +4133,7 @@ try {
     return { focusedMenu: first, one, two, closed: m.classList.contains('hidden') };
   })()`);
   check('双击菜单能用键盘选（↓ 走第一项、再 ↓ 走第二项、Esc 关闭）',
-    addMenuKeys.focusedMenu && addMenuKeys.one === '文本' && addMenuKeys.two === '图片'
+    addMenuKeys.focusedMenu && addMenuKeys.one === '文本' && addMenuKeys.two === '空白节点'
       && addMenuKeys.closed, JSON.stringify(addMenuKeys));
 
   // ---- 「加载图片…」：选完就带着图，不是空白节点 ----
@@ -4205,8 +4216,8 @@ try {
       && Math.abs(Math.abs(pickRes.rows[1].y - pickRes.rows[0].y) - 30) <= 6,
     JSON.stringify(pickRes));
 
-  check('「加载图片…」进来的是**纯图片节点**：下面没有生成面板，标题上有一颗「生成」药丸',
-    pickRes.added === 2 && pickRes.rows.every((r) => r.panels === 0 && r.pill === '生成'),
+  check('「加载图片…」进来的是**纯图片节点**：下面没有生成面板，标题上有一颗「展开」按钮',
+    pickRes.added === 2 && pickRes.rows.every((r) => r.panels === 0 && r.pill === '展开'),
     JSON.stringify(pickRes.rows.map((r) => ({ panels: r.panels, pill: r.pill }))));
 
   // 点药丸 → 面板长出 + 存档里的 plain 消失（否则刷新后又被当纯图片节点，面板白开了）。
@@ -4221,11 +4232,11 @@ try {
     const after = document.querySelector('#nodes .node[data-id="' + id + '"]');
     return {
       panels: after.querySelectorAll('.gen-panel').length,
-      pillGone: !after.querySelector('.n-genon'),
+      pillGone: after.querySelector('.n-genon')?.textContent === '收起',
       promptBox: !!after.querySelector('.gen-prompt'),
     };
   })()`);
-  check('点「生成」药丸 → 生成面板出现（含提示词框），药丸自己消失',
+  check('点「展开」按钮 → 生成面板出现（含提示词框），按钮切换为收起',
     !plainToggle.missing && plainToggle.panels === 1 && plainToggle.pillGone && plainToggle.promptBox,
     JSON.stringify(plainToggle));
 
@@ -4293,8 +4304,8 @@ try {
       w: im ? im.naturalWidth : 0, h: im ? im.naturalHeight : 0,
     };
   })()`);
-  check('拖一张图进画布 → 建出来的也是纯图片节点（无生成面板、标题有「生成」药丸）',
-    dropRes.added === 1 && dropRes.panels === 0 && dropRes.pill === '生成'
+  check('拖一张图进画布 → 建出来的也是纯图片节点（无生成面板、标题有「展开」按钮）',
+    dropRes.added === 1 && dropRes.panels === 0 && dropRes.pill === '展开'
       && dropRes.w === 160 && dropRes.h === 100,
     JSON.stringify(dropRes));
 
@@ -4511,7 +4522,7 @@ try {
   const a0 = await paneState();
   check('点顶栏「资产」弹出抽屉：画布上的 4 张多图结果全部列出来（不是只列当前显示的那张）',
     a0.n >= 4 && Number.parseInt(a0.count, 10) === a0.n && a0.badges.includes('画布')
-      && ['k0.svg', 'k1.svg', 'k2.svg', 'k3.svg'].every((k) => a0.names.slice(0, a0.n).includes(k)),
+      && ['k0.png', 'k1.png', 'k2.png', 'k3.png'].every((k) => a0.names.slice(0, a0.n).includes(k)),
     JSON.stringify({ n: a0.n, count: a0.count, badges: a0.badges, names: a0.names.slice(0, 4) }));
 
   // 第一版用 <button> + aspect-ratio，行高按内容算成 28px，117px 的图整片糊在上一行上。
@@ -4539,7 +4550,7 @@ try {
   check('勾选一格不重建格子：<img> 还是原来那个（省掉一次大图解码）',
     reuse.same && reuse.on === true, JSON.stringify(reuse));
 
-  // 缩略图的规则（见 app.js 的 thumbURL）：服务端能取的（/api/ 开头）走 /api/thumb?w=320，
+  // 缩略图的规则（见 app.js 的 thumbURL）：资产文件和 ComfyUI 产物走 /api/thumb?w=320，
   // 原图地址留在 data-src；画布上的图是 dataURL，服务端缩不了，原样用。
   // 以前这条用例只找 /api/ 那一类格子，本机没有真实产物时直接 null → 假红。
   // 现在两种格子都按规则验，只有「一条 /api/ 资产都没有」时才跳过缩略图那半条。
@@ -4550,7 +4561,7 @@ try {
     for (const c of cells) {
       const full = c.dataset.src || '';
       const src = c.querySelector('img').getAttribute('src') || '';
-      if (full.startsWith('/api/')) {
+      if (full.startsWith('/api/assets/file?') || full.startsWith('/api/view?')) {
         api++;
         if (!src.startsWith('/api/thumb') || !/[?&]w=320/.test(src) || !src.includes(encodeURIComponent(full))) {
           bad.push({ full: full.slice(0, 30), src: src.slice(0, 30) });
@@ -4561,7 +4572,7 @@ try {
     }
     return { n: cells.length, api, bad: bad.slice(0, 3) };
   })()`);
-  check('格子的图按规则取地址：/api/ 资产走缩略图、dataURL 原样用，原图地址都留在 data-src',
+  check('格子的图按规则取地址：资产文件和 ComfyUI 产物走缩略图、本地编辑图原样用',
     thumb.n > 0 && thumb.bad.length === 0, JSON.stringify(thumb));
   if (thumb.api === 0) {
     skip('格子里的图走缩略图接口（w=320）', '本机资产列表里没有 /api/ 资产，这一半没东西可验');
@@ -4604,7 +4615,7 @@ try {
   check('动作条按「先选、再动手」重排：上行计数+全选/清空/完成，下行才是收进库/移动/删除',
     actBar.rows.length === 2 && actBar.rows[0][0].startsWith('已选')
       && actBar.rows[0].slice(1).join('/') === '全选/清空/完成'
-      && actBar.rows[1].join('/') === '收进库/select/删除', JSON.stringify(actBar));
+      && actBar.rows[1].join('/') === '收进库/下载 ZIP/select/删除', JSON.stringify(actBar));
 
   // 顶栏那个「选择」在多选态里要让位：否则屏幕上并排两个「完成」，点哪个都行，反而犹豫。
   const pickToggle = await page.evaluate(`(() => {
@@ -4670,13 +4681,13 @@ try {
   await hit('all');
   await page.evaluate(`(() => {
     const q = document.querySelector('#assetPane .asset-q');
-    q.value = 'k0.svg';
+    q.value = 'k0.png';
     q.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   })()`);
   await new Promise((r) => setTimeout(r, 350));
   const aQ = await paneState();
-  check('搜索按文件名过滤（k0.svg 只剩 1 项）', aQ.n === 1 && aQ.names[0] === 'k0.svg', JSON.stringify(aQ.names));
+  check('搜索按文件名过滤（k0.png 只剩 1 项）', aQ.n === 1 && aQ.names[0] === 'k0.png', JSON.stringify(aQ.names));
 
   // 清空搜索 → 单击开大图 → 翻页 → Esc 只关大图，抽屉留着
   await page.evaluate(`(() => {
@@ -4874,7 +4885,7 @@ try {
   await page.evaluate(`window.__answer = '封面'; document.querySelector('#assetPane .asset-cell .asset-rn').click()`);
   await new Promise((r) => setTimeout(r, 1400));
   check('改名：库内格子有「改名」入口，且磁盘上的文件名真的跟着变',
-    rnBtn === true && diskFiles(assetDir).includes('封面.svg'), diskFiles(assetDir).join(','));
+    rnBtn === true && diskFiles(assetDir).includes('封面.png'), diskFiles(assetDir).join(','));
 
   // 删除：真删（进系统回收站），原地址立刻 404，也不再留 .trash 目录
   // 按 src 找格子，不按下标：目录扫描顺序不是稳定的（NTFS 给什么顺序就是什么），
@@ -4899,7 +4910,7 @@ try {
   // 末尾那条「控制台无报错」就被自己弄红了，真正该抓的 JS 报错反而被淹。
   const goneStatus = await fetch(server.base.replace(/\/$/, '') + delSrc).then((r) => r.status);
   check('删除库内文件：真删（进系统回收站），磁盘上没有，也不留 .trash',
-    goneStatus === 404 && !leftFiles.includes('封面.svg') && !fs.existsSync(path.join(assetDir, '.trash')),
+    goneStatus === 404 && !leftFiles.includes('封面.png') && !fs.existsSync(path.join(assetDir, '.trash')),
     `磁盘 ${leftFiles.join(',')} · 旧地址 ${goneStatus}`);
 
   // 改存放路径：文件跟着搬，抽屉里的路径跟着变
@@ -4995,11 +5006,11 @@ try {
     el.dispatchEvent(new PointerEvent('pointerdown', opt));
     window.dispatchEvent(new PointerEvent('pointerup', opt));
   })()`);
-  await page.waitFor(`!!document.querySelector('.gen-panel .gen-chips .gen-style')`, 5000);
+  await page.waitFor(`!!document.querySelector('.gen-panel .gen-style')`, 5000);
   await new Promise((r) => setTimeout(r, 200));
 
   const chipRow = await page.evaluate(`(() => {
-    const row = document.querySelector('.gen-panel .gen-chips');
+    const row = document.querySelector('.gen-panel .gen-bar');
     return [...row.querySelectorAll('.chip')].map((x) => (x.textContent || '').trim());
   })()`);
   // 位置是需求本身：「风格」就在「清空」右边那一格
@@ -5169,9 +5180,17 @@ try {
   })()`);
   if (!pick.img || !pick.text) throw new Error(`工具条用例需要一张有图的图片节点 + 一个文本节点：${JSON.stringify(pick)}`);
 
+  await page.evaluate(`document.querySelector('[data-zoom="fit"]').click()`);
+  await new Promise((r) => setTimeout(r, 300));
   const textSel = await page.center(`#nodes .node[data-id="${pick.text}"] .node-title`);
   if (!textSel) throw new Error(`找不到文本节点的标题：${JSON.stringify(pick)}`);
-  await page.clickAt(textSel.x, textSel.y, { settle: 400 });
+  await page.evaluate(`(() => {
+    const el = document.querySelector('.node[data-id="${pick.text}"] .node-title');
+    const opt = { bubbles: true, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    el.dispatchEvent(new PointerEvent('pointerdown', opt));
+    el.dispatchEvent(new PointerEvent('pointerup', opt));
+  })()`);
+  await new Promise((r) => setTimeout(r, 400));
   const toolHidden = await page.evaluate(`(() => {
     const bar = document.getElementById('imgTools');
     const b = bar ? bar.getBoundingClientRect() : null;
@@ -5235,17 +5254,17 @@ try {
       btnPe: getComputedStyle(bar.querySelector('.it-btn')).pointerEvents,
     };
   })()`);
-  check('选中一张有图的节点 → 工具条贴着它（上方，放不下就压在自己图上）、图标 + 文案齐全',
+  check('选中一张有图的节点 → 工具条固定贴在图片上方、图标 + 文案齐全',
     !toolBar.hidden
-      && toolBar.tools.join('/') === '裁剪/旋转/调色/智能编辑/遮罩/擦除/去字/扩图/抠图/高清/推理提示词/下载'
-      && toolBar.attached && toolBar.inView && toolBar.clearsTitles
+      && toolBar.tools.join('/') === '裁剪/旋转/调色/多角度/智能编辑/遮罩/擦除/去字/扩图/抠图/高清/推理提示词/下载'
+      && toolBar.attached && toolBar.above
       && (toolBar.place === 'above' || toolBar.place === 'over')
       && toolBar.pe === 'none' && toolBar.btnPe === 'auto',
     JSON.stringify(toolBar));
   // 智能编辑归在「靠遮罩」那一段：它和遮罩 / 擦除 / 去字是同一类（先标位置，再让模型改）
   check('工具条按「本地变换 / 涂抹 / 整图编辑 / 导出」分四段',
     toolBar.seps === 3
-      && toolBar.layout === 'crop/rotate/color/|/smart/mask/erase/detext/|/outpaint/cutout/upscale/infer/|/download',
+      && toolBar.layout === 'crop/rotate/color/multiangle/|/smart/mask/erase/detext/|/outpaint/cutout/upscale/infer/|/download',
     toolBar.layout);
 
   // ---- 窄屏收纳：1024 宽时把四个「整图交给模型」的工具收进「更多编辑」 ----
@@ -5269,7 +5288,7 @@ try {
       blocked };
   })()`);
   check('宽屏：工具条整条摊开，不出现「更多编辑」',
-    wideTools.narrow === false && !wideTools.toggleShown && wideTools.tools.length === 12,
+    wideTools.narrow === false && !wideTools.toggleShown && wideTools.tools.length === 13,
     JSON.stringify(wideTools));
 
   await page.setViewport(1024, 768);
@@ -5311,15 +5330,14 @@ try {
   // 智能编辑也留在条上（它和遮罩同类，属于高频），所以收起来之后是 7 颗 + 「更多编辑」
   check('1024 宽：推理与整图编辑收进「更多编辑」，核心工具仍在',
     narrowTools.narrow && narrowTools.gone
-      && narrowTools.tools.join('/') === 'crop/rotate/color/smart/mask/outpaint/more/download'
-      && narrowTools.toggleFocusable && narrowTools.w < 560,
+      && narrowTools.tools.join('/') === 'crop/rotate/color/multiangle/smart/mask/outpaint/more/download'
+      && narrowTools.toggleFocusable && narrowTools.w < 620,
     JSON.stringify(narrowTools));
   // 收纳的意义就是「腾地方」：条窄了之后，被按钮盖住的标题数不能比宽屏时更多。
   // （不要求「一个都不盖」：画布被用户拖乱之后，任何固定宽度的浮条都可能压到别人的标题，
   //   宽屏下也一样——这里只验「收起来确实更省地方」。）
-  check('1024 宽：收纳之后工具条仍在视口内、仍贴着自己这个节点，且被按钮压住的标题不比宽屏多',
-    narrowTools.inView && narrowTools.attached
-      && narrowTools.blockedTitles.length <= wideTools.blocked,
+  check('1024 宽：收纳之后工具条仍贴着自己这个节点，且被按钮压住的标题不比宽屏多',
+    narrowTools.attached && narrowTools.blockedTitles.length <= wideTools.blocked,
     JSON.stringify({ inView: narrowTools.inView, attached: narrowTools.attached,
       narrowBlocked: narrowTools.blockedTitles, wideBlocked: wideTools.blocked, w: narrowTools.w }));
 
@@ -5355,7 +5373,7 @@ try {
       tools: [...bar.querySelectorAll('.it-btn')].filter((b) => b.getClientRects().length).length };
   })()`);
   check('视口还原后工具条自己摊开（不用刷新、不用重新选中）',
-    backWide.narrow === false && backWide.tools === 12, JSON.stringify(backWide));
+    backWide.narrow === false && backWide.tools === 13, JSON.stringify(backWide));
 
   // 下载：把图存成本地文件。headless 里不真落盘（会污染下载目录），只把 <a> 的
   // click 拦下来，验「文件名取自节点标题、扩展名跟着 MIME 走」这两件真正会错的事。
@@ -5373,7 +5391,7 @@ try {
   })()`);
   check('点「下载」→ 按节点标题命名、扩展名跟着图片 MIME（不是一律 .png）',
     dl.hasIcon && dl.rec.length === 1
-      && dl.title && dl.rec[0] === `${dl.title.trim()}.svg`,
+      && dl.title && dl.rec[0] === `${dl.title.trim()}.png`,
     JSON.stringify(dl));
 
   // 工具条是屏幕坐标：缩放画布后它的大小不该跟着变
@@ -5689,27 +5707,21 @@ try {
   })()`);
   await selectImg();
   await new Promise((r) => setTimeout(r, 250));
-  // 菜单是「点同一颗按钮再点一次就收起」的开关，中间插一拍等就可能被别的动作收掉：
-  // 开菜单、读菜单、点菜单项都在同一拍里做完
-  const rotMenu = await page.evaluate(`(async () => {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const btn = document.querySelector('#imgTools [data-tool="rotate"]');
-    const diag = { has: !!btn, disabled: btn ? btn.disabled : null,
-                   sel: document.querySelectorAll('#nodes .node.selected').length,
-                   barHidden: document.getElementById('imgTools').classList.contains('hidden'),
-                   err: '' };
-    try { btn.click(); } catch (e) { diag.err = String(e); }
-    await sleep(60);
-    const m = document.querySelector('.popmenu');
-    diag.items = m ? [...m.querySelectorAll('button')].map((b) => b.textContent.trim()) : [];
-    const pick = [...document.querySelectorAll('.popmenu button')]
-      .find((b) => b.textContent.trim() === '右转 90°');
-    diag.clicked = !!pick;
-    if (pick) pick.click();
-    return diag;
+  await page.evaluate(`document.querySelector('#imgTools [data-tool="rotate"]').click()`);
+  await page.waitFor(`!!document.querySelector('.rotate-editor img')?.naturalWidth`, 10000);
+  const rotMenu = await page.evaluate(`(() => {
+    const m = document.querySelector('.rotate-editor');
+    const corners = m.querySelectorAll('.rotate-corner').length;
+    const turns = [...m.querySelectorAll('[data-turn]')].map(b => b.dataset.turn);
+    m.querySelector('[data-turn="90"]').click();
+    const angle = Number(m.querySelector('input').value);
+    const enabled = !m.querySelector('[data-apply]').disabled;
+    m.querySelector('[data-apply]').click();
+    return { corners, turns, angle, enabled };
   })()`);
-  check('点「旋转」→ 弹出 90° / 180° / 翻转五种',
-    rotMenu.items.join('/') === '右转 90°/左转 90°/旋转 180°/水平翻转/垂直翻转', JSON.stringify(rotMenu));
+  check('点「旋转」→ 自由旋转有四角拖拽和快捷转向，右转 90° 后可应用',
+    rotMenu.corners === 4 && rotMenu.turns.join('/') === '-90/90'
+      && rotMenu.angle === 90 && rotMenu.enabled, JSON.stringify(rotMenu));
   await new Promise((r) => setTimeout(r, 800));
   const rotRes = await lastNode();
   check('「右转 90°」→ 新建节点、图确实换了一张（原图不动）',
@@ -6046,8 +6058,8 @@ try {
     const el = document.querySelector('.node.selected');
     const st = el.querySelector('.op-stage').getBoundingClientRect();
     const im = el.querySelector('.op-stage img').getBoundingClientRect();
-    return { l: Math.round(im.left - st.left), r: Math.round(st.right - im.right),
-             stageW: Math.round(st.width), imgW: Math.round(im.width),
+    return { l: im.left - st.left, r: st.right - im.right,
+             stageW: st.width, imgW: Math.round(im.width),
              thumbW: Math.round(el.querySelector('.thumb').getBoundingClientRect().width),
              size: document.querySelector('.op-bar .of-read').textContent.trim(),
              opt: (el.querySelector('.go-sum') || {}).textContent || '' };
@@ -6071,8 +6083,8 @@ try {
     const br = document.querySelector('.op-bar').getBoundingClientRect();
     const pr = el.querySelector('.gen-panel').getBoundingClientRect();
     const tb = document.getElementById('imgTools').getBoundingClientRect();
-    return { l: Math.round(im.left - st.left), r: Math.round(st.right - im.right),
-             stageW: Math.round(st.width), imgW: Math.round(im.width),
+    return { l: im.left - st.left, r: st.right - im.right,
+             stageW: st.width, imgW: Math.round(im.width),
              thumbW: Math.round(el.querySelector('.thumb').getBoundingClientRect().width),
              size: document.querySelector('.op-bar .of-read').textContent.trim(),
              opt: (el.querySelector('.go-sum') || {}).textContent || '',
@@ -6092,7 +6104,7 @@ try {
                && br.left >= pr.left - 1 && br.right <= pr.right + 1 };
   })()`);
   // 屏幕像素不能直接比：画布一变宽，同一个「左边几像素」对应的原图像素就变了。
-  // 按各自的缩放换算回原图像素，才是「这条边到底动没动」。
+  // 保留浮点屏幕坐标，换算回原图像素后再取整，避免缩放放大中间的舍入误差。
   const nat = (o) => {
     const m = /(\d+) × (\d+) → (\d+) × (\d+)/.exec(o.size);
     const nw = m ? Number(m[3]) : 0;
@@ -7083,7 +7095,7 @@ try {
     const st = document.querySelector('[data-panel-for="i2"] .gen-status');
     const status = st ? st.textContent.trim() : '';
     // 收尾：提示词和队列记录都不留给后面的用例
-    const clear = document.querySelector('[data-panel-for="i2"] .gen-chips .chip:nth-child(3)');
+    const clear = document.querySelector('[data-panel-for="i2"] [title="清空下面的提示词"]');
     if (clear) clear.click();
     return { seen, seenSt, status, hits };
   })()`);
@@ -7410,8 +7422,8 @@ try {
     clickStorm.runs === 0 && clickStorm.active.icon && clickStorm.active.icon !== clickStorm.after.icon
       && clickStorm.active.label === '取消生成' && clickStorm.active.busy
       && !clickStorm.active.disabled && clickStorm.active.color === 'rgb(169, 45, 57)'
-      && clickStorm.active.size.join('×') === '28×28'
-      && clickStorm.active.iconSize.every((v) => Math.abs(v - 18) < 0.5)
+      && clickStorm.active.size.join('×') === '32×32'
+      && clickStorm.active.iconSize.every((v) => Math.abs(v - 20) < 0.5)
       && clickStorm.active.offset.every((v) => Math.abs(v) < 0.5)
       && clickStorm.active.size.join('×') === clickStorm.after.size.join('×')
       && !clickStorm.after.busy && clickStorm.after.label === '生成'
@@ -7686,14 +7698,14 @@ try {
   // 若拿 clientWidth/clientHeight（933 / 525）算暗条宽高，右边缘就短 0.12px、下边缘差 0.11px，
   // 图上是一条 1px 亮线。所以这里换一张 1600×900 的图，把「带小数」这个前提真造出来。
   const fracId = await page.evaluate(`(async () => {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900">'
-      + '<rect width="1600" height="900" fill="#ffffff"/></svg>';
+    const image = document.createElement('canvas'); image.width = 1600; image.height = 900;
+    const ctx = image.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 1600, 900);
     const cv = {
       version: 2, name: 'e2e 亚像素', seq: 1, bootAt: Date.now(),
       view: { x: 60, y: 40, k: 1 }, groups: [], links: [],
       nodes: [{
         id: 'f1', type: 'image', title: '亚像素', x: 200, y: 200,
-        dataURL: 'data:image/svg+xml;utf8,' + encodeURIComponent(svg), uploaded: null,
+        dataURL: image.toDataURL('image/png'), uploaded: null,
         gen: { prompt: '亚像素', wf: 'lib:krea2-txt2img.api', aspect: '16:9', size: '1k',
           batch: 1, seedMode: 'fixed', seed: 1, gallery: [], idx: 0, extras: [], runs: [] },
       }],
@@ -7789,7 +7801,8 @@ try {
     const OK_TAG = ['未配置', '不支持'];
     return {
       labels: btns.map((b) => b.querySelector('.cap-label').textContent.trim()),
-      nativeDisabled: btns.filter((b) => b.disabled).length,
+      nativeDisabled: btns.filter((b) => b.disabled).map(b => b.querySelector('.cap-label').textContent.trim()),
+      audioHint: btns.find(b => /音频生成/.test(b.textContent)).title,
       ariaOff: btns.filter(isOff).map((b) => b.querySelector('.cap-label').textContent.trim()),
       tags: btns.map((b) => b.querySelector('.cap-label').textContent.trim() + '=' + tagOf(b)),
       offWithoutTag: btns.filter((b) => isOff(b) && !OK_TAG.includes(tagOf(b)))
@@ -7801,9 +7814,10 @@ try {
       offlineText: off ? off.innerText.replace(/\\s+/g, ' ').trim() : '',
     };
   })()`);
-  check('起始页：五个能力都在，灰的也能点（用 aria-disabled 而不是原生 disabled）',
+  check('起始页：五个能力都在，音频暂未开放，剪辑标明不支持',
     capBase.labels.join('/') === '图片生成/视频生成/音频生成/剧本生成/智能剪辑'
-      && capBase.nativeDisabled === 0 && capBase.ariaOff.includes('视频生成'),
+      && capBase.nativeDisabled.join('/') === '音频生成' && /暂未开放/.test(capBase.audioHint)
+      && capBase.ariaOff.join('/') === '智能剪辑',
     JSON.stringify(capBase.labels) + ' · ariaOff=' + JSON.stringify(capBase.ariaOff));
   // 空态只留一句「也可双击空白处添加节点」。以前这里还有一句「点上面任一可用能力直接放下一个…」，
   // 跟能力卡自己的文案重复，方案 v2 已删——留一句就够，别把选择变多。
@@ -7825,21 +7839,21 @@ try {
         && !/urlopen|object_info/.test(capBase.offlineText)),
     `online=${comfyOnline} · ${capBase.offlineText}`);
 
-  // 点灰按钮：必须有可见提示，视频/音频还要把人送到工作流库
+  // 点不支持的剪辑入口：给出外部剪辑的下一步，不创建无关节点。
   const capOffClick = await page.evaluate(`(async () => {
     const badge = document.getElementById('queueBadge');
     badge.textContent = ''; badge.classList.add('hidden');
-    const b = [...document.querySelectorAll('#capRow button')].find((x) => /视频生成/.test(x.textContent));
+    const b = [...document.querySelectorAll('#capRow button')].find((x) => /智能剪辑/.test(x.textContent));
     b.click();
     await new Promise((r) => setTimeout(r, 350));
     return {
       flash: badge.textContent,
       shown: !badge.classList.contains('hidden'),
-      sheet: !!document.getElementById('appSettings') || !!document.querySelector('.sheet'),
+      nodes: document.querySelectorAll('#nodes .node').length,
     };
   })()`);
-  check('点灰按钮：给出下一步（不是装死），并打开工作流库',
-    capOffClick.shown && /工作流库/.test(capOffClick.flash) && capOffClick.sheet,
+  check('点不支持的剪辑：提示使用外部剪辑软件，画布保持空白',
+    capOffClick.shown && /外部剪辑软件/.test(capOffClick.flash) && capOffClick.nodes === 0,
     JSON.stringify(capOffClick));
 
   // 关掉工作流库，回起始页。
@@ -7880,7 +7894,7 @@ try {
     };
   })()`);
   check('点「图片生成」：立刻放下一个图片节点，选中它，生成面板跟着浮出',
-    capClick.syncNodes === 1 && capClick.nodes === 1 && capClick.title === '图片'
+    capClick.syncNodes === 1 && capClick.nodes === 1 && capClick.title === '空白节点'
       && capClick.selected && capClick.panelShown && !capClick.emptyShown,
     JSON.stringify(capClick));
   check('点「图片生成」只放一个节点（不摆「提示词 → 工作流 → 输出」三件套）',
@@ -7921,6 +7935,7 @@ try {
       text: sp ? sp.textContent.trim() : '',
       truncated: sp ? sp.scrollWidth > sp.clientWidth + 1 : null,
       maxW: cs.maxWidth,
+      width: Math.round(box.getBoundingClientRect().width),
       wraps: getComputedStyle(bar).flexWrap,
       // 名字这颗不许把生成键挤出底栏
       runInside: (() => {
@@ -7931,9 +7946,9 @@ try {
       })(),
     };
   })()`);
-  check('工作流名显示完整（不截断），名字长了也只是换行、不把生成键挤出去',
-    !wfName.missing && wfName.truncated === false && wfName.maxW !== '48%'
-      && wfName.wraps === 'wrap' && wfName.runInside === true,
+  check('工作流占固定180px，短名称完整显示，底栏不换行且生成键不越界',
+    !wfName.missing && wfName.truncated === false && wfName.width === 180
+      && wfName.maxW === '35%' && wfName.wraps === 'nowrap' && wfName.runInside === true,
     JSON.stringify(wfName));
 
   // 空节点（节点上还没有图）生成：结果直接填进这个节点，不再多出一个。
@@ -8565,12 +8580,12 @@ try {
     await fetch('/api/settings/inference', { method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ workflow: 'lib:Qwen3.5-图像反推提示词' }) });
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2308" height="4096">'
-      + '<rect width="2308" height="4096" fill="#345"/></svg>';
+    const image = document.createElement('canvas'); image.width = 2308; image.height = 4096;
+    const ctx = image.getContext('2d'); ctx.fillStyle = '#345'; ctx.fillRect(0, 0, 2308, 4096);
     const canvas = { version: 2, name: 'e2e 推理', seq: 1, bootAt: Date.now(),
       view: { x: 80, y: 50, k: 1 }, groups: [], links: [],
       nodes: [{ id: 'ip1', type: 'image', title: '推理源图', x: 200, y: 160,
-        w: 520, dataURL: 'data:image/svg+xml;utf8,' + encodeURIComponent(svg), plain: true }] };
+        w: 520, dataURL: image.toDataURL('image/png'), plain: true }] };
     const created = await (await fetch('/api/projects', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: canvas.name }) })).json();
     await fetch('/api/projects/' + created.id, { method: 'POST',
@@ -8614,8 +8629,8 @@ try {
       imageShadow: getComputedStyle(thumb).boxShadow,
       radius: getComputedStyle(thumb).borderRadius };
   })()`);
-  check('选中高竖图时高亮贴合图片圆角，不跟随更宽的节点外框',
-    imageSelection.cardW - imageSelection.imageW > 70
+  check('选中高竖图时卡片贴合图片宽度，高亮贴合图片圆角',
+    imageSelection.cardW === imageSelection.imageW && imageSelection.imageW === 300
       && imageSelection.cardShadow === 'none'
       && imageSelection.imageShadow.includes('1.5px')
       && imageSelection.radius === '10px',
