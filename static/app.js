@@ -1360,6 +1360,10 @@
     return d ? String(d) : '';
   }
 
+  function imageWorkflowOptions() {
+    return wfOptions().filter((o) => o.category !== 'video' && !(o.kinds || []).includes('video'));
+  }
+
   // 按用途找**同类**工作流。need 可以是类别，也可以是按优先级排的数组。
   //
   // 顺序：该分类**设过的默认** → 同分类里排在前面的那一份 → 空串。
@@ -1434,6 +1438,7 @@
     if (!r || g.wf !== want) return;      // 期间用户可能已经自己选了别的
     if (r.ok && r.id) {
       g.wf = r.id;
+      if (n.type === 'image') initImageGen(n);
       paintWfChip(n);
       queueSave();
       return;
@@ -3536,6 +3541,7 @@
     // 这里不清空也不回落：问一次 /api/wf/resolve，认出来就把 id 换成新的、chip 跟着改。
     // 真删掉了才清空成「未选择工作流」——以前这里一律回落到「默认工作流」，
     // 等于删了一个却悄悄换成另一个，用户根本不知道自己手上这版参数变成了什么。
+    if (g.wf && wfOptions().some((o) => o.id === g.wf) && !imageWorkflowOptions().some((o) => o.id === g.wf)) g.wf = '';
     if (g.wf && !wfOptions().some((o) => o.id === g.wf)) resolveWfId(n);
     return g;
   }
@@ -3768,7 +3774,7 @@
       // 第 4 项是图标：菜单里不画（一行字已经够长），但芯片要跟着换
       () => {
         const dedicated = new Set([state.inferenceWorkflow, state.expansionWorkflow].filter(Boolean));
-        return wfOptions()
+        return imageWorkflowOptions()
           .filter((o) => !dedicated.has(o.id) || o.id === g.wf)
           .map((o) => [o.id, o.label, o.label, o.icon]);
       },
@@ -4112,9 +4118,10 @@
         return;
       }
     }
-    // 普通图生图 / 高清：当前节点上的图就是第一张输入图。文生图不上传它；
+    // 普通图生图 / 高清：没有上游连线时才自动使用当前节点的图。文生图不上传它；
     // 遮罩、扩图已在上面准备了对应的工作图，不能再送一张普通原图覆盖它。
-    if (!needMask && !bake && srcURL && wfNow && wfNow.image && wfNow.category !== 'txt2img') {
+    if (!needMask && !bake && srcURL && wfNow && wfNow.image && wfNow.category !== 'txt2img'
+      && !state.links.some((link) => link.to === n.id && link.toKey === 'in')) {
       try {
         const name = await (wfNow.category === 'upscale' ? ensureUploaded(n) : ensureRefUploaded(n));
         if (canceled()) return;
@@ -5038,9 +5045,9 @@
   function videoDimensions(aspect, resolution) {
     const [a, b] = String(aspect || '16:9').split(':').map(Number);
     const ratioW = a || 16, ratioH = b || 9;
-    const long = resolution === '1080p' ? 1920 : 1280;
+    const long = resolution === '1080p' ? 1920 : resolution === '480p' ? 854 : 1280;
     const snap = (value) => Math.round(value / 32) * 32;
-    // 720p / 1080p describe the long edge; aspect ratio determines the other edge.
+    // Resolution presets set the long edge; aspect ratio determines the other edge.
     return ratioW >= ratioH
       ? [snap(long), snap(long * ratioH / ratioW)]
       : [snap(long * ratioW / ratioH), snap(long)];
@@ -5150,8 +5157,8 @@
 
     const resolutionBox = sec('分辨率');
     const resolutionOptions = document.createElement('div');
-    resolutionOptions.className = 'go-seg two';
-    ['720p', '1080p'].forEach((resolution) => {
+    resolutionOptions.className = 'go-seg';
+    ['480p', '720p', '1080p'].forEach((resolution) => {
       const option = document.createElement('button');
       option.type = 'button'; option.className = 'go-opt'; option.dataset.resolution = resolution;
       const [w, h] = videoDimensions(g.aspect, resolution);
@@ -8687,6 +8694,23 @@
     };
   }
 
+  function groupBounds(gid) {
+    const box = groupsEl()?.querySelector(`.group[data-gid="${CSS.escape(gid)}"]`);
+    return box ? { x: parseFloat(box.style.left), y: parseFloat(box.style.top),
+      w: parseFloat(box.style.width), h: parseFloat(box.style.height) } : null;
+  }
+
+  function includeGroupNodes(g, candidates = state.nodes, bounds = groupBounds(g.id)) {
+    // 组框只按成员撑开；操作时补入完全放在框内的节点，不吸附仅擦边的节点。
+    if (bounds) candidates.forEach((n) => {
+      if (g.nodeIds.includes(n.id)) return;
+      const b = nodeBox(n);
+      if (b.x >= bounds.x && b.y >= bounds.y
+        && b.x + b.w <= bounds.x + bounds.w && b.y + b.h <= bounds.y + bounds.h) g.nodeIds.push(n.id);
+    });
+    return g.nodeIds.map(getNode).filter(Boolean);
+  }
+
   function groupBoxFor(gid) {
     const host = groupsEl();
     let box = host.querySelector(`.group[data-gid="${CSS.escape(gid)}"]`);
@@ -8718,8 +8742,9 @@
       const g = current();
       if (!g) return;
       selectOnly(null);
-      g.nodeIds.forEach((id) => state.selected.add(id));
+      includeGroupNodes(g).forEach((n) => state.selected.add(n.id));
       paintSelection();
+      renderGroups(); queueSave(); commit();
     };
     // 双击组名改名字：编辑时就地变成可输入，回车/失焦保存，Esc 放弃
     name.ondblclick = (ev) => {
@@ -8741,7 +8766,7 @@
       ev.stopPropagation();
       const g = current();
       if (!g) return;
-      startNodeDrag(ev, g.nodeIds.map(getNode).filter(Boolean));
+      startNodeDrag(ev, includeGroupNodes(g));
     };
     // 整个组框都能拖：以前只有顶部那条标题能拖，热区太窄（标题还在框外面）。
     // 组框在节点下面（#groups 在 #nodes 之前），所以点节点仍然是操作节点，
@@ -8751,7 +8776,7 @@
       ev.stopPropagation();
       const g = current();
       if (!g) return;
-      startNodeDrag(ev, g.nodeIds.map(getNode).filter(Boolean));
+      startNodeDrag(ev, includeGroupNodes(g));
     };
     chip.onclick = (ev) => {
       ev.stopPropagation();
@@ -9199,6 +9224,8 @@
       el: nodesEl.querySelector(`[data-id="${CSS.escape(n.id)}"]`),
     }));
     const movingIds = new Set(list.map((n) => n.id));
+    const dropGroups = state.groups.filter((g) => !g.nodeIds.some((id) => movingIds.has(id)))
+      .map((g) => ({ g, bounds: groupBounds(g.id) }));
     const bounds = (n) => {
       const card = nodesEl.querySelector(`[data-id="${CSS.escape(n.id)}"] .node-card`);
       if (!card) return null;
@@ -9267,6 +9294,7 @@
       origin.forEach((o) => { if (o.el) o.el.classList.remove('dragging'); });
       document.body.classList.remove('dragging');
       drag = null;
+      dropGroups.forEach(({ g, bounds }) => includeGroupNodes(g, list, bounds));
       renderLinks(); renderGroups();
       positionAlignBar();                    // 拖完才跟过去，拖动中不追着指针跑
       queueSave(); commit();
