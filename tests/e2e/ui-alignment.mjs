@@ -75,6 +75,17 @@ try {
     await page.screenshot(path.join(shots, 'settings-' + tab + '.png'));
   }
   await page.click('#appSettings header .x');
+  const addSpacing = await page.evaluate(`(() => {
+    const button = document.querySelector('#bar [data-act="add-menu"]');
+    const icon = button.querySelector('.oi'), label = button.querySelector('.lbl');
+    const b = button.getBoundingClientRect(), i = icon.getBoundingClientRect(), t = label.getBoundingClientRect();
+    const glyph = icon.getBBox(), stroke = parseFloat(getComputedStyle(icon).strokeWidth), font = getComputedStyle(label);
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = font.fontStyle + ' ' + font.fontWeight + ' ' + font.fontSize + ' ' + font.fontFamily;
+    return { left: i.left + (glyph.x - stroke / 2) * i.width / 24 - b.left,
+      right: b.right - t.left - ctx.measureText(label.textContent).actualBoundingBoxRight };
+  })()`);
+  assert.ok(Math.abs(addSpacing.left - addSpacing.right) < 1.5, '添加按钮按可见图形边缘保持左右留白一致 ' + JSON.stringify(addSpacing));
   for (const density of ['comfortable', 'compact']) {
     for (const dock of ['bottom', 'left', 'right', 'top']) {
       const geometry = await page.evaluate(`(() => {

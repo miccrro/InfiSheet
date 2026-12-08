@@ -131,6 +131,8 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
   width: calc(max(var(--ui-icon-2), 1.4em) - 2px); height: calc(max(var(--ui-icon-2), 1.4em) - 2px);
   --oi-stroke: 2.4;
 }
+/* 按加号与汉字的可见边缘补偿留白，左右内边距之和仍为 28px。 */
+#bar .prime[data-act="add-menu"] { padding-inline: calc(14px - 0.17em) calc(14px + 0.17em); }
 #projectName { font-weight: 600; }
 #statusChip { color: var(--dim); }
 
