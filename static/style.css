@@ -3058,6 +3058,7 @@ button.primary { border-radius: 999px; }
 .gensel.wfsel .gm-caret { margin-left: 6px; }
 .gensel.wfsel .gm-btn { justify-content: flex-start; }
 .gensel.wfsel .gm-btn > span { flex: 1 1 auto; text-align: left; }
+.gensel.wfsel .gm-btn > .gensel-icon { flex: 0 0 auto; }
 
 /* 生成按钮：和左边胶囊严格同高（--ctl-h）、纯白实心、去掉白色光晕 */
 .gen-bar .gen-run {
@@ -3138,9 +3139,9 @@ button.primary:hover,
    永远不小于自己名字的宽度，真长到一行放不下时由底栏的 wrap 把参数和生成键挪到下一行，
    也不把名字切开。 */
 .gen-bar .gensel.wfsel { flex: 0 1 auto; min-width: fit-content; max-width: 100%; }
-/* 图片参数栏给工作流固定名额，长名称省略，生成键始终留在同一行。 */
+/* 图片和视频工作流共用名称宽度，长名称省略，不把参数栏撑开。 */
 .generation-node.image .gen-bar { flex-wrap: nowrap; }
-.generation-node.image .gen-bar .gensel.wfsel {
+.generation-node:is(.image, .video) .gen-bar .gensel.wfsel {
   box-sizing: border-box; flex: 0 0 180px; width: 180px; min-width: 0; max-width: 35%;
 }
 .generation-node.image .gen-bar .gensel.optsel { flex: 1 1 auto; min-width: 0; }
