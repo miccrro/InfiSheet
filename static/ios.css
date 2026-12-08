@@ -138,7 +138,7 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
 #statusChip { color: var(--dim); }
 
 /* 节点及生成器：统一内容表面和选中轮廓，保留图片/视频裁剪几何。 */
-.node-card { background: var(--panel); border-color: var(--line); border-radius: var(--ui-group-radius); }
+.node-card { background: var(--panel); border-color: var(--line); border-radius: var(--node-radius); }
 .node:hover .node-card { border-color: var(--line-strong); }
 .node.selected .node-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .node-title { font-weight: 600; }

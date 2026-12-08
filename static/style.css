@@ -107,6 +107,7 @@
   --err: #f87171;
   --grid: rgba(255, 255, 255, 0.06);
   --radius: 10px;
+  --node-radius: 16px;
   --workspace-edge: 12px;
 
   /* ---------- 界面密度 ----------
@@ -796,7 +797,7 @@ select option { background: #1f1f1f; color: var(--text); }
    悬停 / 选中时照旧浮出边界，不然不知道点到了谁——这两条的优先级本来就比我高，不用额外写。
    底色默认 #262626（可在格式条里按节点改），JS 用行内 style 覆盖。 */
 .node.text .node-card { border-color: transparent; box-shadow: none; background: #262626; }
-.node.text .node-card { border: 0; border-radius: 10px; }
+.node.text .node-card { border: 0; border-radius: var(--node-radius); }
 .node.text.selected .node-card {
   box-shadow: 0 0 0 1.5px rgba(168, 168, 168, 0.85), 0 10px 26px rgba(0, 0, 0, 0.42);
 }
@@ -2907,7 +2908,7 @@ body[data-density="compact"] #bar .icon .caret { display: none; }
 .node-card {
   background: #191e26;
   border: 1px solid #363636;
-  border-radius: 10px;
+  border-radius: var(--node-radius);
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.15);
 }
 .node:hover .node-card { border-color: #525252; }
@@ -3724,11 +3725,11 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 .node.image .node-card {
   background: none;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--node-radius);
   box-shadow: none;
 }
 .node.image .node-body { padding: 0; }
-.node.image .thumb { border-radius: 10px; }
+.node.image .thumb { border-radius: var(--node-radius); }
 /* 选中描边贴在实际图片上；高竖图的 .thumb 会比外层卡片窄。 */
 .node.image.selected .node-card {
   border: none;
@@ -3744,11 +3745,11 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 .node.video .node-card {
   background: none;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--node-radius);
   box-shadow: none;
 }
 .node.video .node-body { padding: 0; }
-.node.video .video-frame { border-radius: 10px; }
+.node.video .video-frame { border-radius: var(--node-radius); }
 .node.video.selected .video-frame {
   box-shadow: 0 0 0 1.5px rgba(122, 162, 255, 0.85), 0 10px 26px rgba(0, 0, 0, 0.42);
 }
@@ -4250,7 +4251,7 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 /* 尺寸和位置由 draw() 按「原图不动、画布往外长」算好写死（left/top 可以是负的） */
 .op-stage {
   position: absolute; left: 0; top: 0; width: 100%; height: 100%;
-  overflow: hidden; border-radius: 8px;
+  overflow: hidden; border-radius: var(--node-radius);
   background-color: #101114;
   background-image:
     linear-gradient(45deg, rgba(255, 255, 255, 0.05) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.05) 75%),
@@ -5086,7 +5087,7 @@ body.home-multi #recentList .pc-check { opacity: 1; }
   padding: 5px;
   background: #141414;
   border: 1px solid #2b2b2b;
-  border-radius: 22px;
+  border-radius: var(--generation-panel-radius);
   box-shadow: 0 4px 16px #0005;
   --gp-gap: calc(16px * var(--gp-k, 1));
 }
@@ -5179,14 +5180,16 @@ body.single-sel .generation-node.image.selected .thumb.is-empty { border-color: 
 
 /* Shared geometry for all generation modes. Media fits inside the preview. */
 .generation-node {
-  --generation-preview-radius: 16px;
-  --generation-panel-radius: 20px;
+  --generation-preview-radius: var(--node-radius);
+  --generation-panel-radius: var(--node-radius);
 }
 .generation-node .node-card,
 .generation-node.text.selected .node-card {
   border: 0; box-shadow: none; background: transparent;
 }
 .generation-node .node-body { padding: 0; }
+.generation-node .unified-generator { border-radius: var(--generation-panel-radius); }
+.generation-node .generation-editor { border-radius: var(--node-radius); }
 .generation-node.image .thumb:not(.op-mode),
 .generation-node.video .video-frame,
 .generation-node.text .node-body > .text-body {
@@ -5213,12 +5216,11 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .generation-node .unified-generator:not(.op-on):not(.in-big) {
   box-sizing: border-box;
   width: min(660px, calc(100vw - 32px)); height: auto;
-  border-radius: var(--generation-panel-radius);
 }
 .unified-generator:not(.op-on):not(.in-big) .generation-editor {
   box-sizing: border-box; height: auto;
   display: flex; flex-direction: column;
-  border-radius: 16px; overflow: hidden;
+  overflow: hidden;
 }
 .unified-generator:not(.op-on):not(.in-big) .gen-chips,
 .unified-generator:not(.op-on):not(.in-big) .gen-bar,
