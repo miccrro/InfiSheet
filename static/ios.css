@@ -1,0 +1,257 @@
+/* iPhone 深色界面：结构留在 style.css，视觉与光学规则集中在此。 */
+:root, body, #home {
+  color-scheme: dark;
+  --bg: #000;
+  --panel: #1c1c1e;
+  --panel-2: #2c2c2e;
+  --text: #f5f5f7;
+  --dim: #aeaeb2;
+  --faint: #98989f;
+  --line: #ffffff1f;
+  --line-strong: #ffffff38;
+  --accent: #0a84ff;
+  --accent-2: #409cff;
+  --ui-primary: #0066d6;
+  --ok: #30d158;
+  --warn: #ffd60a;
+  --err: #ff6961;
+  --ui-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --ui-inline-gap: clamp(6px, 0.5em, 12px);
+  --ui-row-height: 1.4;
+  --ui-control-radius: 10px;
+  --ui-group-radius: 16px;
+  --ui-sheet-radius: 22px;
+  --ui-material: #242426ed;
+  --ui-selected: #0a84ff24;
+  --shadow-1: 0 2px 8px #0003;
+  --shadow-2: 0 16px 48px #0006;
+}
+body {
+  font-family: var(--ui-font-family);
+  font-optical-sizing: auto;
+  text-rendering: optimizeLegibility;
+}
+button, input, select, textarea { font-family: var(--ui-font-family); }
+button {
+  line-height: var(--ui-row-height);
+  border-radius: var(--ui-control-radius);
+  /* 密度切换立即重排，只过渡颜色，避免图标和热区追着文字移动。 */
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, opacity 160ms ease;
+}
+button, input, select, textarea { accent-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+button:active:not(:disabled) { filter: brightness(0.88); }
+button:disabled { filter: none; }
+.meta, .pc-date, .qb-count, .gen-status { font-variant-numeric: tabular-nums; }
+
+/* 同行布局只匹配控件的直属图标，避免重排缩略图和上下排列的素材卡。 */
+button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-upload, .gen-material, .storyboard-preview, .asset-detail)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-inline-gap);
+}
+#setTabs .tab, #addMenu button, .popmenu button:has(> .oi, > .ico) {
+  justify-content: flex-start;
+  gap: var(--ui-inline-gap);
+  line-height: var(--ui-row-height);
+}
+.ico, .n-icon, .am-ico {
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+.ico { min-width: 1.4em; min-height: 1.4em; }
+.oi {
+  /* 百分比随图标尺寸变化；独立 translate 不占用组件原有 transform。 */
+  translate: var(--oi-x, 0%) var(--oi-y, 0%);
+  pointer-events: none;
+}
+.oi[data-symbol="download"] { --oi-y: -3%; }
+.oi[data-symbol="upload"] { --oi-y: 2%; }
+.oi[data-symbol="play"] { --oi-x: 3%; }
+.oi[data-symbol="select"] { --oi-x: 2%; --oi-y: 1%; }
+.oi[data-symbol="hand"] { --oi-y: -2%; }
+.oi[data-symbol="search"] { --oi-x: 1%; --oi-y: 1%; }
+
+/* 组件原尺寸是下限，字号放大后按比例长大；槽位不因字形或状态改变。 */
+#bar .icon .oi, #projectBar .icon.tiny .oi, #viewTools .vt .oi {
+  width: max(var(--ui-ico-ctl), 1.4em);
+  height: max(var(--ui-ico-ctl), 1.4em);
+}
+.chip .oi, .gen-chips .chip .oi, .gen-bar .chip .oi,
+.popmenu button > .oi, #setTabs .tab .oi, #addMenu .am-ico .oi,
+#imgTools .it-btn .oi, #videoTools .it-btn .oi, #textTools .it-btn .oi,
+.tf-bar .it-btn .oi, #alignBar .ab-btn .oi, #statusChip .chip-btn .oi,
+#assetPane header .asset-reload .oi {
+  width: max(15px, 1.3em);
+  height: max(15px, 1.3em);
+}
+#setTabs .tab .ico { width: 1.5em; min-width: 1.5em; }
+.lbl, .q-lbl, .am-label, .it-btn > span { line-height: var(--ui-row-height); }
+@supports (text-box: trim-both text) {
+  /* 只裁控件标签的行框，不碰可编辑内容或多行正文。 */
+  :is(button, .chip) > :is(.lbl, .q-lbl, .am-label),
+  #setTabs .tab > span:not(.ico), .it-btn > span:not(:has(.oi)) { text-box: trim-both text; }
+}
+
+/* 首页：系统分组背景、清晰标题、蓝色主操作。 */
+#home { background: var(--bg); }
+.home-wrap { max-width: 1000px; }
+.home-brand b { font-size: 22px; font-weight: 650; letter-spacing: -0.025em; }
+.home-brand span { font-size: 13px; color: var(--dim); margin-top: 4px; }
+.home-status { color: var(--dim); background: var(--panel); border-color: var(--line); }
+#newCanvas {
+  border: 1px solid var(--line);
+  border-radius: var(--ui-sheet-radius);
+  background: var(--panel);
+  box-shadow: none;
+  gap: 12px;
+}
+#newCanvas:hover { background: #242426; border-color: var(--line-strong); }
+#newCanvas .plus { background: var(--ui-primary); color: #fff; border-radius: 16px; }
+#newCanvas .label { font-size: 16px; font-weight: 600; }
+.recent-head h3 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+.proj-card { background: var(--panel); border-color: var(--line); border-radius: var(--ui-group-radius); }
+.proj-card:hover { background: #242426; border-color: var(--line-strong); }
+.pc-name { font-size: 14px; font-weight: 600; }
+.pc-date, .home-foot, .home-foot .link { color: var(--dim); }
+.home-foot .link:hover { color: var(--accent-2); }
+
+/* 浮动导航：轻材质，内容仍是实底，避免整屏模糊。 */
+#projectBar, #statusChip, #bar, #viewTools, #imgTools, #textTools, #alignBar {
+  background: var(--ui-material);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1);
+}
+@supports (backdrop-filter: blur(20px)) {
+  #projectBar, #statusChip, #bar, #viewTools {
+    background: #242426cc;
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+  }
+}
+#bar .icon.active, #viewTools .vt.active { color: var(--accent-2); background: var(--ui-selected); }
+#bar .icon.prime { background: var(--ui-primary); color: #fff; }
+#bar .icon.prime:hover { background: #005bbf; color: #fff; }
+#projectName { font-weight: 600; }
+#statusChip { color: var(--dim); }
+
+/* 节点及生成器：统一内容表面和选中轮廓，保留图片/视频裁剪几何。 */
+.node-card { background: var(--panel); border-color: var(--line); border-radius: var(--ui-group-radius); }
+.node:hover .node-card { border-color: var(--line-strong); }
+.node.selected .node-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.node-title { font-weight: 600; }
+.node-title .n-icon { color: var(--dim); }
+.gen-panel, .be-box, .sb-expand-box { background: var(--panel); border-color: var(--line); border-radius: var(--ui-sheet-radius); box-shadow: var(--shadow-2); }
+.node select, .node input, .node textarea, .gensel, .chip, .gen-prompt {
+  background-color: var(--panel-2); border-color: var(--line); color: var(--text);
+}
+.chip:hover { border-color: var(--line-strong); background-color: #3a3a3c; }
+.gen-panel .gen-bar .gen-send, .gen-run, .gen-bar .gen-run {
+  background: var(--ui-primary); color: #fff;
+}
+.gen-panel .gen-bar .gen-send:hover, .gen-run:hover { background: #005bbf; color: #fff; }
+.generation-tabs { gap: 2px; }
+.generation-tabs button[role="tab"] { border-radius: 8px; color: var(--dim); }
+.generation-tabs button[role="tab"] + button[role="tab"] { border-left: 0; }
+.generation-tabs button[aria-selected="true"] { color: var(--accent-2); background: var(--ui-selected); }
+
+/* 所有弹层共用分组、分隔线和文字层级。 */
+.sheet, #appSettings .sheet, #slotSheet .sheet, #canvasHistory .sheet,
+#assetPane .asset-pane, #storyboardPage .asset-pane, .rotate-editor, .multi-angle,
+#storyboardBatchPrompts, .crop-box, #queuePanel, #helpSheet, #errCard .rs-sheet, .cover-sheet {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-sheet-radius);
+  box-shadow: var(--shadow-2);
+}
+.sheet header, #appSettings header, #slotSheet header, #canvasHistory header,
+.asset-dragbar, #queuePanel header { border-bottom-color: var(--line); }
+.sheet header strong, .sheet header h2, #storyboardPage h1 { font-size: 18px; font-weight: 650; letter-spacing: -0.02em; }
+#setTabs { background: #161618; border-right-color: var(--line); }
+#setTabs .tab { min-height: 40px; padding: 8px 12px; font-size: 13px; border-radius: var(--ui-control-radius); }
+#setTabs .tab.active { background: var(--ui-selected); color: var(--accent-2); box-shadow: none; }
+#setTabs .tab.active .oi { opacity: 1; }
+.look-section, .storyboard-shot, .storyboard-editor, .asset-location {
+  background: var(--panel-2); border-color: var(--line); border-radius: var(--ui-group-radius);
+}
+.look-heading .set-group, #appSettings .look-heading .set-group { font-size: 14px; font-weight: 600; }
+.set-row { gap: 12px; }
+.set-choice { padding: 3px; gap: 2px; background: #0003; border-radius: 10px; }
+#appSettings .set-choice button { border: 0; border-radius: 7px; background: transparent; }
+#appSettings .set-choice button.active, #appSettings .set-choice button.on {
+  background: #636366; color: #fff; box-shadow: 0 1px 3px #0004;
+}
+#appSettings input:not([type="color"]):not([type="checkbox"]):not([type="range"]), #appSettings select {
+  background: var(--panel-2); color: var(--text); border-color: var(--line); border-radius: var(--ui-control-radius);
+}
+#appSettings :focus-visible { outline-color: var(--accent); }
+.set-actions button.prime, #appSettings .set-actions button.prime,
+#storyboardPage button.primary, .rotate-editor [data-apply] { background: var(--ui-primary); border-color: transparent; color: #fff; }
+#assetPane .asset-tabs, #assetPane .asset-bar, #assetPane .asset-foot { border-color: var(--line); }
+#assetPane .asset-tabs { margin: 10px 12px; padding: 3px; gap: 2px; border: 0; border-radius: 10px; background: #0003; }
+#assetPane .asset-tabs button { border-radius: 7px; min-width: 0; }
+#assetPane .asset-tabs button.on { color: #fff; background: #636366; box-shadow: 0 1px 3px #0004; }
+#assetPane .asset-tabs button::after { display: none; }
+#assetPane .asset-scope-row button.on { color: var(--accent-2); border-color: var(--accent); }
+#assetPane .asset-cell { border-color: var(--line); border-radius: var(--ui-control-radius); }
+#assetPane .asset-cell.on { border-color: var(--accent); }
+#maskEditor .me-bar, .crop-head, .crop-foot { background: var(--panel); border-color: var(--line); }
+#maskEditor .me-apply { background: var(--ui-primary); color: #fff; }
+#lightboxInfo { background: var(--panel); color: var(--text); border-left-color: var(--line); }
+#lightboxInfo .lbi-row, #lightboxInfo .lbi-label, #lightboxInfo .lbi-head span { color: var(--dim); }
+#lightboxInfo .lbi-btn:not(.ghost) { background: var(--ui-primary); color: #fff; border-radius: var(--ui-control-radius); }
+#lightboxInfo .lbi-btn:not(.ghost):hover { background: #005bbf; }
+#lightboxInfo .lbi-btn.ghost { border-color: var(--line-strong); border-radius: var(--ui-control-radius); }
+#addMenu, .popmenu, #refMenu {
+  background: var(--ui-material); border-color: var(--line);
+  border-radius: var(--ui-group-radius); box-shadow: var(--shadow-2);
+}
+#addMenu button, .popmenu button { color: var(--text); }
+#addMenu button:hover, .popmenu button:hover { background: #ffffff0f; }
+.popmenu button.active, .popmenu button.on { color: var(--accent-2); }
+.popmenu button.danger, button.danger { color: var(--err); }
+.popmenu-title { color: var(--dim); }
+
+/* 复用既有隐藏契约；:has() 的显示规则不能把关闭的操作重新显示。 */
+button[hidden], button.hidden, .ico[hidden] { display: none; }
+
+@media (max-width: 640px) {
+  .home-wrap { padding-inline: 20px; }
+  .home-brand b { font-size: 18px; }
+  .home-top { gap: 16px; flex-wrap: wrap; }
+  #setTabs .tab { flex-shrink: 0; }
+  .sheet { max-width: calc(100vw - 24px); }
+}
+@media (max-width: 900px) {
+  #topBar { flex-wrap: wrap; gap: 8px; }
+  #projectBar { min-width: 0; max-width: 100%; box-sizing: border-box; }
+  #projectName { flex: 1 1 132px; min-width: 40px; width: auto; }
+  #statusChip { max-width: 100%; box-sizing: border-box; }
+  #viewTools { bottom: 64px; }
+}
+@media (max-width: 480px) {
+  #projectBar { width: 100%; gap: 4px; }
+  #projectBar.show-labels .icon.tiny .lbl { display: none; }
+  #projectBar.show-labels .icon.tiny:has(.lbl) { padding-inline: 0; }
+  #projectName { min-width: 28px; }
+  #canvasMenuBtn { padding-inline: 4px; }
+  #dockWrap[data-dock="bottom"], #dockWrap[data-dock="top"] { max-width: calc(100vw - 24px); }
+  #dockWrap[data-dock="bottom"] #bar, #dockWrap[data-dock="top"] #bar { max-width: 100%; box-sizing: border-box; overflow-x: auto; }
+  #dockWrap .dock-orb { display: none; }
+  #bar .icon { flex-shrink: 0; }
+  #appSettings .sheet-panes { width: 100%; }
+  #appSettings .look-heading, #appSettings .set-row { flex-wrap: wrap; }
+}
+@media (pointer: coarse) {
+  button:not(:where(.gen-ref-x, .pc-check, .sp-x, .wf-check, .rotate-corner, .swatch, .bg-swatch, .me-sw, .tcp-swatch, .dot-i)) { min-height: 44px; }
+  #app #projectBar .icon.tiny, #app #viewTools .vt, #bar .icon { min-width: 44px; min-height: 44px; }
+  #app #projectBar, #app #statusChip, #app #bar, #app #viewTools { height: auto; min-height: 52px; }
+  #dockWrap[data-dock="left"] #bar .icon, #dockWrap[data-dock="right"] #bar .icon { width: 44px; }
+  #viewTools { bottom: 84px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+}

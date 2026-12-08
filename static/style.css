@@ -3046,21 +3046,7 @@ button.primary { border-radius: 999px; }
 .gensel.wfsel { flex: 1 1 auto; min-width: 76px; }
 .gensel.wfsel .gm-btn { width: auto; flex: 1 1 auto; }
 
-/* 圆角统一：除大卡片外的按钮都用胶囊/正圆。
-   参数弹层里的比例卡 / 分段选项例外：里面已经有一个表示画幅的小方框，
-   卡片再做成圆的会跟它打架（也分不清「这是在选比例」）。
-   工作流弹窗的左侧导航也是例外：竖排列表用胶囊会像一排药丸，认不出是导航。
-   风格格子和它的关闭键同理：缩略图要方方正正地铺成宫格，圆角 999px 会把图裁成圆圈
-   （这条的 :not() 链特异性高达 0,13,1，不比它多带 :not() 压不住）。
-   生成器的发送键（.gen-run）也要进排除名单：它要的是 8px 圆角矩形。以前这里漏了它，
-   于是 `border-radius: 50%` / `8px` 全被这条压掉，实测计算值是 999px。
-   图片 / 提示词工具条上的按钮、底色色板、全屏编辑的「完成」同理：
-   它们都是 6~8px 的圆角矩形，不是胶囊，也必须在这条链里排除，否则写了也盖不住。
-   底栏的 .dock-btn 也是：它现在是「图标 + 文字」的宽按钮，要的是 10px 圆角矩形，
-   做成 999px 会变成一颗药丸。 */
-button:not(#newCanvas):not(.cap-btn):not(.quick-card):not(.recent-card):not(.pm):not(.proj-card):not(.swatch):not(.dot-i):not(.go-ratio):not(.go-opt):not(.tab):not(.sp-cell):not(.sp-x):not(.chip):not(.gen-run):not(.of-btn):not(.wf-del):not(.wf-check):not(.wf-share):not(.wf-star):not(.dock-orb):not(.pc-more):not(.cover-cell):not(.it-btn):not(.tcp-swatch):not(.tcp-reset):not(.tf-done):not(.tpp-btn):not(.icon-pick):not(.wf-ico-btn):not(.dock-btn):not(.rb-btn):not(.pc-check):not(.sm-tool):not(.sm-btn):not(.storyboard-preview):not(.storyboard-options):not(.asset-add):not(.asset-detail) {
-  border-radius: 999px;
-}
+/* 控件圆角由 ios.css 的公共 token 和组件规则决定，避免超长 :not() 链压过组件。 */
 #viewTools .vt.zoom { border-radius: 999px; }
 /* 顶栏方形图标去掉描边圈，只留 hover 底色，避免一排四个圆环 */
 #projectBar .icon.tiny { border-color: transparent; }
@@ -4912,9 +4898,6 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 #viewTools { padding: var(--ui-pad); gap: 4px; }
 
 /* 条内控件：一律 --ui-ctl 方块（舒适 32 / 紧凑 28）+ 8px 圆角矩形。
-   选择器前面必须带 #app：文件上方那条
-   `button:not(#newCanvas):not(.cap-btn)…` 的 :not() 链里含一个 id，
-   实际特异性是 (1,12,1)，光写 `#bar .icon`(1,1,0) 压不住，圆角会被它改回 999px。
    底栏 #bar 的按钮不在这条里：它按界面密度给 32/28px 高度、带文字时宽度自适应，
    见上方「底栏按钮：带文字的自适应胶囊」。 */
 #app #projectBar .icon.tiny {
@@ -5063,8 +5046,7 @@ body[data-density="compact"] #viewTools .vt-tag { display: none; }
 #recentBar { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--dim); }
 #recentBar.hidden { display: none; }
 #recentBar .rb-count { color: var(--text); margin-right: 2px; font-variant-numeric: tabular-nums; }
-/* 选择器带 #recentBar：文件上方那条 button:not(…) 的 :not() 链特异性是 (0,19,1)，
-   光写 .rb-btn(0,1,0) 压不住它，圆角会被改回 999px。 */
+/* 最近项目操作保持紧凑尺寸。 */
 #recentBar .rb-btn {
   height: 24px; padding: 0 10px; font-size: 11.5px; line-height: 1;
   background: transparent; border: 1px solid var(--line); border-radius: 7px;

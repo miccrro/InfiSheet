@@ -106,7 +106,7 @@
   function icon(name, cls) {
     var d = P[name];
     if (!d) return '';
-    return '<svg class="oi' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none"' +
+    return '<svg class="oi' + (cls ? ' ' + cls : '') + '" data-symbol="' + name + '" viewBox="0 0 24 24" fill="none"' +
       ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"' +
       ' aria-hidden="true">' + d + '</svg>';
   }

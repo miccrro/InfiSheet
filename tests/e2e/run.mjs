@@ -1479,7 +1479,7 @@ try {
   check('状态文字不在底栏里，单独一行',
     panel && !panel.barChildren.includes('gen-status') && panel.statusRow === true,
     panel ? JSON.stringify({ bar: panel.barChildren, row: panel.statusRow }) : '');
-  check('生成按钮为32px深灰圆形，左侧下拉为28px', panel && panel.run.h === 32 && panel.pill.h === 28 && panel.run.bg === 'rgb(56, 56, 56)' && panel.run.radius === '50%',
+  check('生成按钮为32px系统蓝圆形，左侧下拉为28px', panel && panel.run.h === 32 && panel.pill.h === 28 && panel.run.bg === 'rgb(0, 102, 214)' && panel.run.radius === '50%',
     panel ? JSON.stringify(panel.run) + ' pill=' + panel.pill.h : '');
 
   // 底栏去胶囊：两个下拉以前是「999px + 实心底 + 一圈描边」的药丸，比下面的提示词还抢眼。
@@ -2845,26 +2845,15 @@ try {
   await page.waitFor(`!!document.getElementById('appSettings')`, 6000);
   await new Promise((r) => setTimeout(r, 400));
 
-  // 面板里不允许出现蓝色：扫描所有元素的文字/底色/描边/阴影，找明显偏蓝的 rgb
-  // （b 比 r、g 都高出 40 以上）。主题色 #09caf5 会立刻被抓到。
-  const blueHits = await page.evaluate(`(() => {
-    const isBlue = (v) => {
-      const m = String(v).match(/rgba?\\((\\d+), (\\d+), (\\d+)/);
-      if (!m) return false;
-      const r = +m[1], g = +m[2], b = +m[3];
-      return b > 120 && b - r > 40 && b - g > 40;
-    };
-    const hits = [];
-    document.querySelectorAll('#appSettings *').forEach((el) => {
-      const cs = getComputedStyle(el);
-      ['color', 'backgroundColor', 'borderTopColor', 'borderLeftColor', 'boxShadow'].forEach((p) => {
-        if (isBlue(cs[p])) hits.push((el.className || el.tagName) + ' · ' + p);
-      });
-    });
-    return [...new Set(hits)];
+  // iPhone 深色界面：选中态使用系统蓝，内容表面保持分组深灰。
+  const settingColors = await page.evaluate(`(() => {
+    const tab = document.querySelector('#setTabs .tab.active');
+    return { selected: getComputedStyle(tab).color,
+      surface: getComputedStyle(document.querySelector('#appSettings .sheet')).backgroundColor };
   })()`);
-  check('设置面板里没有蓝色：选中条 / 行 / 描边都是中性色',
-    blueHits.length === 0, JSON.stringify(blueHits));
+  check('设置使用系统蓝选中态与深色分组表面',
+    settingColors.selected === 'rgb(64, 156, 255)'
+      && settingColors.surface === 'rgb(28, 28, 30)', JSON.stringify(settingColors));
 
   const setBox = () => page.evaluate(`(() => {
     const s = document.querySelector('#appSettings .sheet').getBoundingClientRect();
