@@ -302,10 +302,26 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
 #storyboardPage button.primary, .rotate-editor [data-apply] { background: var(--ui-primary); border-color: transparent; color: #fff; }
 #storyboardPage .storyboard-header-actions > button { border-radius: var(--ui-control-radius); }
 #assetPane .asset-tabs, #assetPane .asset-bar, #assetPane .asset-foot { border-color: var(--line); }
-#assetPane .asset-tabs { margin: 10px 12px; padding: 3px; gap: 2px; border: 0; border-radius: 10px; background: #0003; }
-#assetPane .asset-tabs button { border-radius: 7px; min-width: 0; }
+#assetPane .asset-tabs { margin: 8px 12px; padding: 3px; gap: 2px; border: 0; border-radius: var(--ui-control-radius); background: #0003; }
+#assetPane .asset-tabs button { box-sizing: border-box; height: 32px; padding: 0 12px; border-radius: 7px; min-width: 0; line-height: 18px; }
 #assetPane .asset-tabs button.on { color: #fff; background: #636366; box-shadow: 0 1px 3px #0004; }
 #assetPane .asset-tabs button::after { display: none; }
+#assetPane .asset-location {
+  margin: 8px 12px 0; border: 1px solid var(--line); border-radius: var(--ui-control-radius);
+  background: var(--panel-2); overflow: hidden;
+}
+#assetPane .asset-location summary {
+  box-sizing: border-box; min-height: 32px; padding: 6px 12px; font-size: 12px; line-height: 18px;
+}
+#assetPane .asset-location summary:hover { background: #ffffff08; color: var(--text); }
+#assetPane .asset-location summary:focus-visible { outline-offset: -3px; }
+#assetPane .asset-location[open] summary { border-bottom: 1px solid var(--line); }
+#assetPane .asset-location .asset-path { padding: 8px 12px; font-size: 12px; }
+#assetPane .asset-location .asset-path button { min-height: 28px; border-radius: 7px; font-size: 12px; }
+@media (pointer: coarse) {
+  #assetPane .asset-tabs button, #assetPane .asset-location summary,
+  #assetPane .asset-location .asset-path button { min-height: 44px; }
+}
 #assetPane .asset-scope-row button.on { color: var(--accent-2); border-color: var(--accent); }
 #assetPane .asset-cell { border-color: var(--line); border-radius: var(--ui-control-radius); }
 #assetPane .asset-cell.on { border-color: var(--accent); }
