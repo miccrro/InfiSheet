@@ -96,22 +96,12 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
   #setTabs .tab > span:not(.ico), .it-btn > span:not(:has(.oi)) { text-box: trim-both text; }
 }
 
-/* 首页：系统分组背景、清晰标题、蓝色主操作。 */
+/* 首页：系统分组背景与清晰标题；新建入口沿用原样式。 */
 #home { background: var(--bg); }
 .home-wrap { max-width: 1000px; }
 .home-brand b { font-size: 22px; font-weight: 650; letter-spacing: -0.025em; }
 .home-brand span { font-size: 13px; color: var(--dim); margin-top: 4px; }
 .home-status { color: var(--dim); background: var(--panel); border-color: var(--line); }
-#newCanvas {
-  border: 1px solid var(--line);
-  border-radius: var(--ui-sheet-radius);
-  background: var(--panel);
-  box-shadow: none;
-  gap: 12px;
-}
-#newCanvas:hover { background: #242426; border-color: var(--line-strong); }
-#newCanvas .plus { background: var(--ui-primary); color: #fff; border-radius: 16px; }
-#newCanvas .label { font-size: 16px; font-weight: 600; }
 .recent-head h3 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
 .proj-card { background: var(--panel); border-color: var(--line); border-radius: var(--ui-group-radius); }
 .proj-card:hover { background: #242426; border-color: var(--line-strong); }
