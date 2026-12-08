@@ -64,6 +64,8 @@ try {
     return list.map(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return{
       class:el.className,radius:s.borderRadius,corners:[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius],
       border:s.border,shadow:s.boxShadow,outline:s.outline,offset:s.outlineOffset,background:s.backgroundColor,display:s.display,
+      borderColor:s.borderTopColor,borderWidth:s.borderTopWidth,outlineColor:s.outlineColor,outlineWidth:s.outlineWidth,outlineStyle:s.outlineStyle,
+      selected:node.classList.contains('selected'),
       rect:{x:r.x,y:r.y,w:r.width,h:r.height},layout:{w:el.offsetWidth,h:el.offsetHeight},scale:el.offsetWidth?r.width/el.offsetWidth:null
     };});
   })()`);
@@ -94,6 +96,28 @@ try {
         assert.ok(frames.length > 0);
         for (const frame of frames)
           assert.deepEqual(frame.corners, ['16px', '16px', '16px', '16px'], item.id + '/' + state + '/' + frame.class);
+        const preview = rows.filter(
+          (r) =>
+            r.class.split(' ').some((c) => ['node-card', 'thumb', 'video-frame', 'op-stage'].includes(c)) ||
+            (item.node.generationMode === 'text' && r.class === 'text-body')
+        );
+        const lines = preview.filter((r) => parseFloat(r.outlineWidth) > 0 && r.outlineStyle !== 'none');
+        assert.equal(lines.length, 1, item.id + '/' + state + ': 主体只画一条轮廓');
+        assert.equal(lines[0].outlineWidth, '2px', item.id + '/' + state + ': 统一线宽');
+        assert.equal(lines[0].outlineStyle, 'solid', item.id + '/' + state + ': 统一实线');
+        assert.equal(lines[0].offset, '-2px', item.id + '/' + state + ': 轮廓贴在同一内缘');
+        assert.equal(
+          lines[0].outlineColor,
+          lines[0].selected ? 'rgb(10, 132, 255)' : 'rgb(119, 119, 119)',
+          item.id + '/' + state + ': 选中时原位变蓝'
+        );
+        for (const frame of preview) {
+          assert.ok(
+            parseFloat(frame.borderWidth) === 0 || frame.borderColor === 'rgba(0, 0, 0, 0)',
+            item.id + '/' + state + '/' + frame.class + ': 不叠加实体边框'
+          );
+          assert.equal(frame.shadow, 'none', item.id + '/' + state + '/' + frame.class + ': 不叠加阴影描边');
+        }
       };
       checkRadius(before, 'unselected');
       checkRadius(selected, 'selected');
@@ -126,7 +150,9 @@ try {
     page.errors.filter((e) => e.kind === 'exception'),
     []
   );
-  console.log('PASS all node frames: 16px, selected/unselected, panel toggles and 50%/100%/200% zoom');
+  console.log(
+    'PASS all node frames: one 2px outline, 16px corners, selected/unselected, panel toggles and 50%/100%/200% zoom'
+  );
 } finally {
   if (page) await page.close();
   if (chrome) await stopChrome(chrome);

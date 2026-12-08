@@ -21,6 +21,7 @@
   --ui-control-radius: 10px;
   --ui-group-radius: 16px;
   --ui-sheet-radius: 22px;
+  --node-outline-width: 2px;
   --ui-material: #242426ed;
   --ui-selected: #0a84ff24;
   --shadow-1: 0 2px 8px #0003;
@@ -138,9 +139,22 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
 #statusChip { color: var(--dim); }
 
 /* 节点及生成器：统一内容表面和选中轮廓，保留图片/视频裁剪几何。 */
-.node-card { background: var(--panel); border-color: var(--line); border-radius: var(--node-radius); }
-.node:hover .node-card { border-color: var(--line-strong); }
-.node.selected .node-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.node-card { background: var(--panel); border-color: transparent; border-radius: var(--node-radius); }
+#nodes .node { --node-outline-color: #777; }
+#nodes .node.selected { --node-outline-color: var(--accent); }
+/* 只在实际可见的表面描边，避免外层卡片阴影和内层预览边框叠成两圈。 */
+#nodes .node .node-card {
+  border-color: transparent; outline: none; box-shadow: none;
+}
+#nodes .node:not(:is(.image, .video, .generation-node)) .node-card,
+#nodes .node.generation-node.text .text-body,
+#nodes .node.image .thumb:not(.op-mode),
+#nodes .node.video .video-frame,
+#nodes .node.image .op-stage {
+  border-color: transparent; box-shadow: none;
+  outline: var(--node-outline-width) solid var(--node-outline-color);
+  outline-offset: calc(0px - var(--node-outline-width));
+}
 .node-title { font-weight: 600; }
 .node-title .n-icon { color: var(--dim); }
 .gen-panel, .be-box, .sb-expand-box { background: var(--panel); border-color: var(--line); border-radius: var(--ui-sheet-radius); box-shadow: var(--shadow-2); }
