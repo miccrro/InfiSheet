@@ -125,6 +125,12 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
 #bar .icon.active, #viewTools .vt.active { color: var(--accent-2); background: var(--ui-selected); }
 #bar .icon.prime { background: var(--ui-primary); color: #fff; }
 #bar .icon.prime:hover { background: #005bbf; color: #fff; }
+/* 保留原图标槽位，只收紧加号并加厚圆头线条，让它与文字等重。 */
+#bar .prime[data-act="add-menu"] > .ico { width: max(var(--ui-icon-2), 1.4em); height: max(var(--ui-icon-2), 1.4em); }
+#bar .prime[data-act="add-menu"] .oi {
+  width: calc(max(var(--ui-icon-2), 1.4em) - 2px); height: calc(max(var(--ui-icon-2), 1.4em) - 2px);
+  --oi-stroke: 2.4;
+}
 #projectName { font-weight: 600; }
 #statusChip { color: var(--dim); }
 
