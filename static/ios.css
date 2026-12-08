@@ -300,6 +300,7 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
 }
 .set-actions button.prime, #appSettings .set-actions button.prime,
 #storyboardPage button.primary, .rotate-editor [data-apply] { background: var(--ui-primary); border-color: transparent; color: #fff; }
+#storyboardPage .storyboard-header-actions > button { border-radius: var(--ui-control-radius); }
 #assetPane .asset-tabs, #assetPane .asset-bar, #assetPane .asset-foot { border-color: var(--line); }
 #assetPane .asset-tabs { margin: 10px 12px; padding: 3px; gap: 2px; border: 0; border-radius: 10px; background: #0003; }
 #assetPane .asset-tabs button { border-radius: 7px; min-width: 0; }
