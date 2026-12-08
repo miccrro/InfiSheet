@@ -14,6 +14,17 @@ let chrome, page;
 try {
   chrome = await launchChrome({ port: await freePort(), profile });
   page = await newPage(chrome.port);
+  // 运行记录使用隔离样本，不依赖用户正在运行的 ComfyUI。
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const originalFetch = window.fetch;
+    window.fetch = (url, ...args) => {
+      if (String(url).includes('/api/history?limit=15')) return Promise.resolve(new Response(JSON.stringify({
+        entries: Array.from({ length: 15 }, (_, i) => ({ prompt_id: 'settings-history-' + i,
+          has_graph: true, node_count: 25 + i, artifacts: [] }))
+      }), { headers: { 'Content-Type': 'application/json' } }));
+      return originalFetch(url, ...args);
+    };
+  ` });
   await page.goto(server.base);
   await page.waitFor(`document.querySelector('#recentList .pm')`);
   await page.screenshot(path.join(shots, '01-home.png'));
@@ -31,6 +42,20 @@ try {
   await page.click('#projectBar [data-act="settings"]');
   await page.waitFor(`document.querySelector('#setTabs .tab')`);
   await page.screenshot(path.join(shots, '03-settings.png'));
+  const sheet = await page.evaluate(`(() => {
+    const el = document.querySelector('#appSettings .sheet'), r = el.getBoundingClientRect();
+    const close = el.querySelector('header .x'), c = close.getBoundingClientRect();
+    const svg = close.querySelector('.oi'), i = svg?.getBoundingClientRect();
+    return { clipped: [[r.left + 3, r.top + 3], [r.right - 3, r.top + 3],
+        [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]]
+        .every(([x, y]) => document.elementFromPoint(x, y)?.id === 'appSettings'),
+      radius: getComputedStyle(el).borderRadius, label: close.getAttribute('aria-label'),
+      w: c.width, h: c.height, centered: !!i && Math.abs(i.x + i.width / 2 - c.x - c.width / 2) < 1
+        && Math.abs(i.y + i.height / 2 - c.y - c.height / 2) < 1 };
+  })()`);
+  assert.ok(sheet.clipped && sheet.radius === '22px', '设置内部背景必须沿四个 22px 圆角裁切，不能露出直角');
+  assert.ok(sheet.label && sheet.w === 32 && sheet.h === 32 && sheet.centered,
+    '设置关闭按钮应有可读标签与居中的 32px 图标热区 ' + JSON.stringify(sheet));
 
   // 固定一套同行文字：长名称、中文、拉丁字母、不同字形不能改变图标列的位置。
   const rows = await page.evaluate(`(() => {
@@ -70,8 +95,19 @@ try {
   await page.evaluate(`document.getElementById('alignment-probe').remove()`);
   console.log('PASS 设置列对齐、动态字号、图文边距、光学补偿');
 
-  for (const tab of ['history', 'look', 'conn', 'adv']) {
+  for (const tab of ['wf', 'history', 'look', 'conn', 'adv']) {
     await page.click('#setTabs [data-set="' + tab + '"]');
+    if (tab === 'history') await page.waitFor(`document.querySelectorAll('#set-pane-history .run-cell').length === 15`);
+    const controls = await page.evaluate(`(() => {
+      const pane = document.querySelector('#appSettings .sheet-pane:not(.hidden)');
+      return [...pane.querySelectorAll('input[type="text"], select, .set-toolbar button, .set-actions > button, .mcp-btn, .mcp-tab, .wf-media-tab')]
+        .filter(el => el.getBoundingClientRect().width > 0).map(el => {
+          const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+          return { id: el.id || el.className, h: r.height, radius: s.borderRadius };
+        });
+    })()`);
+    assert.ok(controls.every(r => r.h === 32 && r.radius === '10px'),
+      tab + ': 普通表单和操作按钮统一 32px 高度与 10px 圆角 ' + JSON.stringify(controls));
     await page.screenshot(path.join(shots, 'settings-' + tab + '.png'));
   }
   await page.click('#appSettings header .x');
@@ -130,17 +166,28 @@ try {
     await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await page.click('#projectBar [data-act="settings"]');
     await page.waitFor(`document.querySelector('#setTabs [data-set="look"]')`, 3000);
-    await page.click('#setTabs [data-set="look"]');
-    const rect = await page.evaluate(`(() => {
-      const r = document.querySelector('#appSettings .sheet').getBoundingClientRect();
-      const tabs = document.getElementById('setTabs');
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom,
-        overflow: document.querySelector('.sheet-panes').scrollWidth - document.querySelector('.sheet-panes').clientWidth,
-        tabsScrollable: tabs.scrollWidth > tabs.clientWidth };
-    })()`);
-    assert.ok(rect.left >= 0 && rect.right <= width && rect.top >= 0 && rect.bottom <= 900, width + ': 设置不出屏 ' + JSON.stringify(rect));
-    assert.ok(rect.overflow <= 1, width + ': 设置内容不能横向溢出 ' + JSON.stringify(rect));
-    await page.screenshot(path.join(shots, 'settings-' + width + '.png'));
+    for (const tab of ['wf', 'history', 'look', 'conn', 'adv']) {
+      await page.click('#setTabs [data-set="' + tab + '"]');
+      assert.equal(await page.evaluate(`document.querySelector('#setTabs .tab.active')?.dataset.set`), tab,
+        width + ': 设置导航必须能切换到 ' + tab);
+      if (tab === 'history') await page.waitFor(`document.querySelectorAll('#set-pane-history .run-cell').length === 15`);
+      const rect = await page.evaluate(`(() => {
+        const r = document.querySelector('#appSettings .sheet').getBoundingClientRect();
+        const tabs = document.getElementById('setTabs');
+        const pane = document.querySelector('#appSettings .sheet-pane:not(.hidden)');
+        const name = pane.querySelector('.wf-item b');
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+          overflow: document.querySelector('.sheet-panes').scrollWidth - document.querySelector('.sheet-panes').clientWidth,
+          paneOverflow: pane.scrollWidth - pane.clientWidth,
+          nameWidth: name?.getBoundingClientRect().width,
+          tabsHeight: tabs.getBoundingClientRect().height };
+      })()`);
+      assert.ok(rect.left >= 0 && rect.right <= width && rect.top >= 0 && rect.bottom <= 900, width + ': 设置不出屏 ' + JSON.stringify(rect));
+      assert.ok(rect.overflow <= 1 && rect.paneOverflow <= 1, width + '/' + tab + ': 设置内容不能横向溢出 ' + JSON.stringify(rect));
+      assert.ok(rect.tabsHeight >= 56, width + '/' + tab + ': 多内容不能压扁导航');
+      if (tab === 'wf') assert.ok(rect.nameWidth >= 100, width + ': 窄屏工作流名称仍有可读空间');
+      await page.screenshot(path.join(shots, 'settings-' + width + '-' + tab + '.png'));
+    }
     await page.click('#appSettings header .x');
   }
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -150,6 +197,14 @@ try {
     return { coarse: matchMedia('(pointer: coarse)').matches, w: r.width, h: r.height };
   })()`);
   assert.ok(touch.coarse && touch.w >= 44 && touch.h >= 44, '触屏操作热区至少 44px ' + JSON.stringify(touch));
+  await page.click('#projectBar [data-act="settings"]');
+  const closeTouch = await page.evaluate(`(() => {
+    const r = document.querySelector('#appSettings header .x').getBoundingClientRect();
+    return { w: r.width, h: r.height };
+  })()`);
+  assert.ok(closeTouch.w >= 44 && closeTouch.h >= 44, '设置关闭按钮触屏热区至少 44px');
+  await page.click('#appSettings header .x');
+  await page.waitFor(`!document.querySelector('#appSettings')`);
   assert.deepEqual(page.errors.filter(error => error.kind === 'exception'), []);
   console.log('PASS 两种密度、四方向 Dock、菜单、资产、故事板、320–1440px 布局、触屏热区、主按钮对比度、控制台');
 } finally {

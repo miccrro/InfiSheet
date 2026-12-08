@@ -7911,7 +7911,7 @@
     box.id = 'appSettings';
     box.innerHTML = `
       <div class="sheet">
-        <header><strong>全局设置</strong><button type="button" class="x" title="关闭">×</button></header>
+        <header><strong>全局设置</strong><button type="button" class="x" title="关闭" aria-label="关闭全局设置">${icon('close')}</button></header>
         <div class="sheet-body">
           <nav id="setTabs">
             <button class="tab active" data-set="wf">
