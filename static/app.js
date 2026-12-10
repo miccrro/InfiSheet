@@ -9124,6 +9124,103 @@
     return { w: nodeWidth(n), h: el ? Math.round(el.getBoundingClientRect().height / k) : (n.h || 180) };
   }
 
+  function planNodeLayout(items, links, obstacles = []) {
+    if (!items.length) return [];
+    const nodes = items.slice().sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const incoming = new Map(nodes.map((n) => [n.id, new Set()]));
+    const outgoing = new Map(nodes.map((n) => [n.id, new Set()]));
+    links.forEach(({ from, to }) => {
+      if (from === to || !byId.has(from) || !byId.has(to)) return;
+      incoming.get(to).add(from); outgoing.get(from).add(to);
+    });
+    const connected = nodes.filter((n) => incoming.get(n.id).size || outgoing.get(n.id).size);
+    const isolated = nodes.filter((n) => !incoming.get(n.id).size && !outgoing.get(n.id).size);
+    const pending = new Set(connected.map((n) => n.id));
+    const degree = new Map(connected.map((n) => [n.id, incoming.get(n.id).size]));
+    const rank = new Map(connected.map((n) => [n.id, 0]));
+    while (pending.size) {
+      let ready = connected.filter((n) => pending.has(n.id) && degree.get(n.id) === 0);
+      // 有环时从当前顺序的第一个节点继续，回边仍保留，不让整理卡住。
+      if (!ready.length) ready = [connected.find((n) => pending.has(n.id))];
+      ready.forEach((n) => {
+        pending.delete(n.id);
+        outgoing.get(n.id).forEach((id) => {
+          if (!pending.has(id)) return;
+          rank.set(id, Math.max(rank.get(id), rank.get(n.id) + 1));
+          degree.set(id, degree.get(id) - 1);
+        });
+      });
+    }
+    const gapX = 96, gapY = 64;
+    const left = Math.round(Math.min(...nodes.map((n) => n.x)));
+    const top = Math.round(Math.min(...nodes.map((n) => n.y)));
+    const columns = new Map();
+    connected.forEach((n) => {
+      const level = rank.get(n.id);
+      if (!columns.has(level)) columns.set(level, []);
+      columns.get(level).push(n);
+    });
+    const positions = new Map();
+    let x = left, bottom = top;
+    [...columns.keys()].sort((a, b) => a - b).forEach((level) => {
+      const column = columns.get(level);
+      let y = top;
+      column.forEach((n) => {
+        positions.set(n.id, { x, y });
+        bottom = Math.max(bottom, y + Math.ceil(n.h));
+        y += Math.ceil(n.h) + gapY;
+      });
+      x += Math.max(...column.map((n) => Math.ceil(n.w))) + gapX;
+    });
+    const count = Math.ceil(Math.sqrt(isolated.length));
+    const widths = Array(count).fill(0);
+    isolated.forEach((n, i) => { widths[i % count] = Math.max(widths[i % count], Math.ceil(n.w)); });
+    let y = connected.length ? bottom + gapX : top;
+    for (let i = 0; i < isolated.length; i += count) {
+      const row = isolated.slice(i, i + count);
+      x = left;
+      row.forEach((n, col) => { positions.set(n.id, { x, y }); x += widths[col] + gapX; });
+      y += Math.max(...row.map((n) => Math.ceil(n.h))) + gapY;
+    }
+    const result = nodes.map((n) => ({ id: n.id, ...positions.get(n.id) }));
+    // 只整理选中时，整体向下让开未选中的节点，不挪动它们。
+    for (let i = 0; i < obstacles.length; i++) {
+      const hit = obstacles.filter((b) => result.some((p) => {
+        const n = byId.get(p.id);
+        return p.x < b.x + b.w + gapY && p.x + n.w + gapY > b.x
+          && p.y < b.y + b.h + gapY && p.y + n.h + gapY > b.y;
+      }));
+      if (!hit.length) break;
+      const dy = Math.ceil(Math.max(...hit.map((b) => b.y + b.h)) + gapY - Math.min(...result.map((p) => p.y)));
+      result.forEach((p) => { p.y += dy; });
+    }
+    return result;
+  }
+
+  function autoArrangeNodes() {
+    const targets = state.selected.size ? alignTargets() : state.nodes;
+    if (targets.length < 2) {
+      if (!targets.length) flash('画布还没有节点');
+      else flash(state.selected.size ? '只选中了一个节点；取消选择后可整理全部' : '至少需要两个节点才能整理');
+      return false;
+    }
+    const ids = new Set(targets.map((n) => n.id));
+    const measure = (n) => ({ id: n.id, ...nodeBox(n) });
+    const positions = planNodeLayout(targets.map(measure), state.links, state.nodes.filter((n) => !ids.has(n.id)).map(measure));
+    positions.forEach(({ id, x, y }) => {
+      const n = getNode(id);
+      n.x = x; n.y = y;
+      const el = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
+      if (el) el.style.transform = `translate(${x}px, ${y}px)`;
+    });
+    reindexAllPorts();
+    scheduleLayout();
+    queueSave(); commit();
+    flash(`已整理 ${targets.length} 个${state.selected.size ? '选中' : ''}节点 · Ctrl+Z 撤销`);
+    return true;
+  }
+
   function applyAlign(mode, targets) {
     const list = targets || alignTargets();
     if (list.length < 2) return false;
@@ -11893,6 +11990,7 @@
         ['粘贴（Ctrl+V）', () => pasteClipboard()],
         ['创建副本（Ctrl+D）', () => duplicateSelection()],
         ['打组（Ctrl+G）', () => createGroup(state.selected)],
+        ['自动整理节点', () => autoArrangeNodes()],
         ['适配视图', () => fitView()],
         ['生成历史…', () => { showCanvas(); openSettingsSheet('history'); }],
         ['教程与说明…', () => document.getElementById('helpSheet').classList.toggle('hidden')],
@@ -12320,6 +12418,7 @@
         state.selected = new Set(state.nodes.map((node) => node.id));
         state.linkSel.clear(); paintSelection();
       }, '', icon('select')],
+      ['自动整理节点', () => autoArrangeNodes(), '', icon('snap')],
       ['适应画布', () => fitView(), '', icon('zoom')],
     ];
     openPopMenu({ x: ev.clientX, y: ev.clientY }, items);
