@@ -339,6 +339,7 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
 #addMenu button, .popmenu button { color: var(--text); }
 #addMenu button:hover, .popmenu button:hover { background: #ffffff0f; }
 .popmenu button.active, .popmenu button.on { color: var(--accent-2); }
+.popmenu.gen-opts { background: var(--panel); }
 .popmenu button.danger, button.danger { color: var(--err); }
 .popmenu-title { color: var(--dim); }
 

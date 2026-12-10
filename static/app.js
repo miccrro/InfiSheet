@@ -4775,7 +4775,8 @@
 
   function buildVideoGenPanel(n) {
     const g = n.gen || (n.gen = {});
-    const defaults = { prompt: '', wf: '', aspect: '16:9', resolution: '720p', duration: 5, busy: false, status: n.statusText || '' };
+    const defaults = { prompt: '', wf: '', aspect: '16:9', resolution: '720p', duration: 5,
+      seedMode: 'random', seed: null, busy: false, status: n.statusText || '' };
     Object.keys(defaults).forEach((key) => { if (g[key] === undefined) g[key] = defaults[key]; });
     if (g.videoType === undefined) {
       const selected = wfOptions().find((option) => option.id === g.wf && (option.kinds || []).includes('video'));
@@ -5018,7 +5019,8 @@
       optsGlyph.style.width = `${w}px`; optsGlyph.style.height = `${h}px`;
       const aspectLabel = g.aspectAuto ? `智能 ${g.aspect}` : g.aspect;
       optsSummary.textContent = `${aspectLabel} · ${g.resolution} · ${g.duration}秒`;
-      optsButton.title = `画幅 / 分辨率 / 时长（当前 ${aspectLabel} · ${g.resolution} · ${g.duration}秒）`;
+      optsButton.title = `画幅 / 分辨率 / 时长 / 种子（当前 ${aspectLabel} · ${g.resolution} · ${g.duration}秒`
+        + (g.seedMode === 'fixed' ? ` · 固定种子 ${g.seed == null ? 0 : g.seed}` : ' · 每次随机种子') + '）';
     };
     syncVideoOpts();
     optsButton.addEventListener('pointerdown', (ev) => ev.preventDefault());
@@ -5206,6 +5208,36 @@
     custom.append(customLabel, durationInput, seconds);
     durationBox.appendChild(custom);
 
+    const seedBox = sec('种子');
+    const seedOptions = document.createElement('div');
+    seedOptions.className = 'go-seg two';
+    [['random', '每次随机'], ['fixed', '固定']].forEach(([mode, label]) => {
+      const option = document.createElement('button');
+      option.type = 'button'; option.className = 'go-opt'; option.dataset.seed = mode;
+      option.textContent = label;
+      option.onclick = () => pick({ seedMode: mode });
+      seedOptions.appendChild(option);
+    });
+    const seedRow = document.createElement('div');
+    seedRow.className = 'go-custom';
+    const seedLabel = document.createElement('span');
+    seedLabel.className = 'go-custom-tag'; seedLabel.textContent = '种子';
+    const seedInput = document.createElement('input');
+    seedInput.className = 'go-num'; seedInput.type = 'number'; seedInput.min = '0'; seedInput.step = '1';
+    seedInput.placeholder = '留空 = 0';
+    seedInput.setAttribute('aria-label', '固定种子');
+    seedInput.title = '填写上次使用的数值，复用同一种子（留空按 0 算）';
+    seedInput.oninput = () => {
+      const value = Math.floor(Number(seedInput.value));
+      g.seed = seedInput.value !== '' && Number.isFinite(value) && value >= 0 ? value : null;
+      g.seedMode = 'fixed';
+      sync(); paint(); queueSave();
+    };
+    seedInput.onchange = () => { sync(); paint(); queueSave(); commit(); };
+    seedInput.addEventListener('wheel', (ev) => ev.stopPropagation(), { passive: true });
+    seedRow.append(seedLabel, seedInput);
+    seedBox.append(seedOptions, seedRow);
+
     const foot = document.createElement('div');
     foot.className = 'go-foot'; menu.appendChild(foot);
     const paint = () => {
@@ -5220,8 +5252,18 @@
       menu.querySelectorAll('[data-duration]').forEach((el) => el.classList.toggle('on', Number(el.dataset.duration) === Number(g.duration)));
       custom.classList.toggle('on', ![3, 5, 8, 10, 15].includes(Number(g.duration)));
       if (document.activeElement !== durationInput) durationInput.value = String(g.duration);
+      const seedFixed = g.seedMode === 'fixed';
+      seedOptions.querySelectorAll('[data-seed]').forEach((option) => {
+        const selected = (option.dataset.seed === 'fixed') === seedFixed;
+        option.classList.toggle('on', selected);
+        option.setAttribute('aria-pressed', String(selected));
+      });
+      seedRow.classList.toggle('on', seedFixed);
+      seedInput.disabled = !seedFixed;
+      if (document.activeElement !== seedInput) seedInput.value = g.seed == null ? '' : String(g.seed);
       const [w, h] = videoDimensions(g.aspect, g.resolution);
-      foot.textContent = `${g.aspectAuto ? `智能 ${g.aspect}` : g.aspect} · ${g.resolution} · ${w} × ${h} · ${g.duration}秒`;
+      foot.textContent = `${g.aspectAuto ? `智能 ${g.aspect}` : g.aspect} · ${g.resolution} · ${w} × ${h} · ${g.duration}秒`
+        + (seedFixed ? ` · 种子 ${g.seed == null ? 0 : g.seed}` : ' · 种子随机');
     };
     document.body.appendChild(menu);
     paint(); placePopMenu(menu, anchor);
@@ -5320,7 +5362,11 @@
       && /duration|seconds|时长|持续时间/i.test(`${slot.input || ''} ${slot.node_title || ''}`)
       && Number.isFinite(Number(slot.value)));
     const durationApplied = durationSlot ? setSlot(durationSlot, Number(gen.duration)) : false;
-    return { dims, aspectApplied, sizeApplied, durationApplied,
+    const seedSlots = list.filter((slot) => slot.kind === 'seed');
+    const seed = seedSlots.length ? planSeed({ mode: gen.seedMode, value: gen.seed }) : null;
+    // 同次生成只抽一次种子，保留由连线提供的输入。
+    const seedKeys = seedSlots.filter((slot) => setSlot(slot, seed.value)).map((slot) => slot.key);
+    return { dims, aspectApplied, sizeApplied, durationApplied, seed: seedKeys.length ? { ...seed, keys: seedKeys } : null,
       referenceApplied: referenceCountApplied > 0, referenceCountApplied };
   }
 
@@ -5400,9 +5446,11 @@
       }
       if (!result.ok || !result.prompt_id) throw new Error(String(result.error || '提交视频任务失败').slice(0, 180));
 
+      if (applied.seed) g.seed = applied.seed.value;
       n.pid = result.prompt_id;
       n.status = 'queued';
       n.statusText = `排队中 · ${result.prompt_id.slice(0, 8)}`
+        + (applied.seed ? ` · 种子 ${applied.seed.value}` : ' · 工作流未提供种子参数')
         + (!applied.durationApplied ? ' · 工作流不支持时长参数' : '')
         + (!applied.aspectApplied ? ' · 画幅由工作流决定' : '')
         + (!applied.sizeApplied ? ' · 尺寸由工作流决定' : '')
