@@ -858,12 +858,12 @@ body.single-sel .node.selected .gen-panel { display: block; }
 #viewTools .vt.zoom { width: auto; min-width: 42px; padding: 0 6px; color: #d4d4d4; font-size: 12px; }
 
 #zoomMenu {
-  position: absolute; left: 8px; bottom: 62px; z-index: 26;
+  position: fixed; z-index: 44; box-sizing: border-box; max-width: calc(100vw - 16px); overflow-y: auto;
   display: flex; flex-direction: column; gap: 2px; padding: 5px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
-#zoomMenu button { border: none; background: transparent; text-align: left; padding: 5px 12px; border-radius: 6px; font-size: 12px; }
+#zoomMenu button { flex-shrink: 0; border: none; background: transparent; text-align: left; padding: 5px 12px; border-radius: 6px; font-size: 12px; }
 #zoomMenu button:hover { background: var(--panel-2); }
 
 #minimap {
@@ -4969,8 +4969,8 @@ body.asset-resizing #assetPane .asset-grip::after { background: var(--accent); }
 /* 小地图跟着回到右下角：12px 内边距和另外四条对齐。
    底部工具条停靠只到「左/右居中」或「底部居中」，右下角不会跟它撞。 */
 #minimap { right: 12px; bottom: 12px; }
-/* 缩放下拉跟着视图工具条一起挪到 12px：它挂在工具条正上方，左边对齐才不歪 */
-#zoomMenu { left: 12px; bottom: 60px; border-radius: var(--ui-bar-r); }
+/* 缩放菜单由 JS 贴着比例按钮定位。 */
+#zoomMenu { border-radius: var(--ui-bar-r); }
 
 /* =========================================================
    可读性 & 收纳（本轮界面调整）

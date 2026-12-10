@@ -138,6 +138,31 @@ try {
     }
   }
   await page.evaluate(`document.body.dataset.density='comfortable'; document.getElementById('dockWrap').dataset.dock='bottom'`);
+  for (const [width, height] of [[1440, 900], [390, 320]]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    if (width === 1440) await page.click('#zoomBtn');
+    else await page.waitFor(`(() => {
+      const m = document.getElementById('zoomMenu').getBoundingClientRect(), b = document.getElementById('zoomBtn').getBoundingClientRect();
+      return Math.abs(b.y - m.bottom - 8) <= 1;
+    })()`);
+    const zoomMenu = await page.evaluate(`(() => {
+      const menu = document.getElementById('zoomMenu'), m = menu.getBoundingClientRect();
+      const b = document.getElementById('zoomBtn').getBoundingClientRect();
+      const first = menu.firstElementChild.getBoundingClientRect();
+      return { dx: m.x + m.width / 2 - b.x - b.width / 2, gap: b.y - m.bottom,
+        left:m.left, right:m.right, top:m.top, scroll:menu.scrollHeight > menu.clientHeight,
+        onTop:menu.contains(document.elementFromPoint(first.x + first.width / 2, first.y + first.height / 2)),
+        heights:[...menu.children].map(el => el.getBoundingClientRect().height) };
+    })()`);
+    assert.ok(Math.abs(zoomMenu.dx) <= 1 && Math.abs(zoomMenu.gap - 8) <= 1,
+      '缩放菜单应在比例按钮正上方居中，间距 8px ' + JSON.stringify(zoomMenu));
+    assert.ok(zoomMenu.left >= 0 && zoomMenu.right <= width && zoomMenu.top >= 0, '缩放菜单不能出屏');
+    assert.ok(zoomMenu.heights.every(h => h >= 26), '矮窗口应滚动菜单，不能压扁选项');
+    assert.ok(zoomMenu.onTop, '缩放菜单不能被顶部工具栏盖住');
+    await page.screenshot(path.join(shots, 'zoom-menu-' + width + '.png'));
+  }
+  await page.click('#zoomBtn');
+  await page.send('Emulation.clearDeviceMetricsOverride');
   await page.click('#bar [data-act="add-menu"]');
   await page.screenshot(path.join(shots, '04-menu.png'));
   await page.key('Escape', { code: 'Escape', keyCode: 27 });

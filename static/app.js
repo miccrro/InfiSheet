@@ -13517,7 +13517,21 @@
     const zb = document.getElementById('zoomBtn');
     const zm = document.getElementById('zoomMenu');
     if (zb && zm) {
-      zb.onclick = (ev) => { ev.stopPropagation(); zm.classList.toggle('hidden'); };
+      const positionZoomMenu = () => {
+        if (zm.classList.contains('hidden')) return;
+        const button = zb.getBoundingClientRect();
+        const edge = 8, gap = 8;
+        zm.style.maxHeight = `${Math.max(0, Math.floor(button.top - gap - edge))}px`;
+        const menu = zm.getBoundingClientRect();
+        zm.style.left = `${Math.round(clamp(button.left + (button.width - menu.width) / 2,
+          edge, Math.max(edge, window.innerWidth - menu.width - edge)))}px`;
+        zm.style.top = `${Math.round(Math.max(edge, button.top - gap - menu.height))}px`;
+      };
+      zb.onclick = (ev) => {
+        ev.stopPropagation(); zm.classList.toggle('hidden'); positionZoomMenu();
+      };
+      window.addEventListener('resize', positionZoomMenu);
+      new ResizeObserver(positionZoomMenu).observe(tools || zb);
       zm.onclick = (ev) => {
         const b = ev.target.closest('button[data-zoom]');
         if (!b) return;
