@@ -9161,17 +9161,113 @@
       if (!columns.has(level)) columns.set(level, []);
       columns.get(level).push(n);
     });
-    const positions = new Map();
-    let x = left, bottom = top;
+    const columnX = new Map();
+    let x = left;
     [...columns.keys()].sort((a, b) => a - b).forEach((level) => {
       const column = columns.get(level);
-      let y = top;
-      column.forEach((n) => {
-        positions.set(n.id, { x, y });
-        bottom = Math.max(bottom, y + Math.ceil(n.h));
-        y += Math.ceil(n.h) + gapY;
-      });
+      columnX.set(level, x);
       x += Math.max(...column.map((n) => Math.ceil(n.w))) + gapX;
+    });
+    const components = [];
+    const unseen = new Set(connected.map((n) => n.id));
+    connected.forEach((root) => {
+      if (!unseen.delete(root.id)) return;
+      const ids = [root.id];
+      for (let i = 0; i < ids.length; i++) {
+        [...incoming.get(ids[i]), ...outgoing.get(ids[i])].forEach((id) => {
+          if (unseen.delete(id)) ids.push(id);
+        });
+      }
+      components.push(ids.map((id) => byId.get(id)));
+    });
+    const inputY = (n) => n.inY ?? n.h / 2;
+    const outputY = (n) => n.outY ?? n.h / 2;
+    const positions = new Map();
+    let bottom = top;
+    components.forEach((component, componentIndex) => {
+      const layers = new Map();
+      component.forEach((n) => {
+        const level = rank.get(n.id);
+        if (!layers.has(level)) layers.set(level, []);
+        layers.get(level).push(n);
+      });
+      const levels = [...layers.keys()].sort((a, b) => a - b);
+      const order = new Map(component.slice().sort((a, b) => a.id.localeCompare(b.id)).map((n, i) => [n.id, i]));
+      const step = Math.max(...component.map((n) => n.h)) + gapY;
+      levels.forEach((level) => layers.get(level).sort((a, b) => order.get(a.id) - order.get(b.id)).forEach((n, i) => {
+        positions.set(n.id, { x: columnX.get(level), y: i * step - inputY(n) });
+      }));
+      const placeColumn = (column, backwards) => {
+        const desired = new Map(column.map((n) => {
+          const adjacent = [...(backwards ? outgoing : incoming).get(n.id)].filter((id) =>
+            backwards ? rank.get(id) > rank.get(n.id) : rank.get(id) < rank.get(n.id));
+          const centers = adjacent.map((id) => positions.get(id).y
+            + (backwards ? inputY(byId.get(id)) : outputY(byId.get(id))));
+          return [n.id, centers.length ? centers.reduce((sum, y) => sum + y, 0) / centers.length
+            - (backwards ? outputY(n) : inputY(n)) : positions.get(n.id).y];
+        }));
+        column.sort((a, b) => desired.get(a.id) + inputY(a) - desired.get(b.id) - inputY(b)
+          || order.get(a.id) - order.get(b.id));
+        let end = -Infinity;
+        column.forEach((n) => {
+          const p = positions.get(n.id);
+          p.y = Math.max(desired.get(n.id), end);
+          end = p.y + Math.ceil(n.h) + gapY;
+        });
+        // 消除重叠后整列居中，分支围绕父节点展开，不把所有目标都推到下方。
+        const shift = column.reduce((sum, n) => sum + desired.get(n.id) - positions.get(n.id).y, 0) / column.length;
+        column.forEach((n) => { positions.get(n.id).y += shift; });
+      };
+      for (let pass = 0; pass < 2; pass++) {
+        levels.forEach((level) => placeColumn(layers.get(level), false));
+        levels.slice().reverse().forEach((level) => placeColumn(layers.get(level), true));
+      }
+      // 一对一链路保持端口等高，避让时整条移动，避免汇合分支把它挤歪。
+      const remaining = new Set(component.map((n) => n.id));
+      const chains = [];
+      component.slice().sort((a, b) => order.get(a.id) - order.get(b.id)).forEach((root) => {
+        if (!remaining.delete(root.id)) return;
+        const chain = [{ n: root, offset: 0 }];
+        for (let i = 0; i < chain.length; i++) {
+          const { n, offset } = chain[i];
+          incoming.get(n.id).forEach((id) => {
+            if (incoming.get(n.id).size !== 1 || outgoing.get(id).size !== 1
+              || rank.get(id) >= rank.get(n.id) || !remaining.delete(id)) return;
+            const parent = byId.get(id);
+            chain.push({ n: parent, offset: offset + inputY(n) - outputY(parent) });
+          });
+          outgoing.get(n.id).forEach((id) => {
+            if (outgoing.get(n.id).size !== 1 || incoming.get(id).size !== 1
+              || rank.get(id) <= rank.get(n.id) || !remaining.delete(id)) return;
+            chain.push({ n: byId.get(id), offset: offset + outputY(n) - inputY(byId.get(id)) });
+          });
+        }
+        const baseY = chain.reduce((sum, { n, offset }) => sum + positions.get(n.id).y - offset, 0) / chain.length;
+        chain.forEach(({ n, offset }) => { positions.get(n.id).y = baseY + offset; });
+        chains.push(chain.map(({ n }) => n));
+      });
+      const chainTop = (chain) => Math.min(...chain.map((n) => positions.get(n.id).y));
+      chains.sort((a, b) => chainTop(a) - chainTop(b) || order.get(a[0].id) - order.get(b[0].id));
+      const settled = [];
+      chains.forEach((chain) => {
+        for (let attempt = 0; attempt < settled.length; attempt++) {
+          let dy = 0;
+          chain.forEach((n) => settled.forEach((b) => {
+            const p = positions.get(n.id), q = positions.get(b.id);
+            if (p.x < q.x + b.w + gapY && p.x + n.w + gapY > q.x
+              && p.y < q.y + b.h + gapY && p.y + n.h + gapY > q.y) {
+              dy = Math.max(dy, q.y + Math.ceil(b.h) + gapY - p.y);
+            }
+          }));
+          if (!dy) break;
+          chain.forEach((n) => { positions.get(n.id).y += dy; });
+        }
+        settled.push(...chain);
+      });
+      const minY = Math.min(...component.map((n) => positions.get(n.id).y));
+      const rowTop = bottom + (componentIndex ? gapY : 0);
+      component.forEach((n) => { positions.get(n.id).y = Math.round(positions.get(n.id).y - minY + rowTop); });
+      bottom = Math.max(...component.map((n) => positions.get(n.id).y + Math.ceil(n.h)));
     });
     const count = Math.ceil(Math.sqrt(isolated.length));
     const widths = Array(count).fill(0);
@@ -9206,7 +9302,11 @@
       return false;
     }
     const ids = new Set(targets.map((n) => n.id));
-    const measure = (n) => ({ id: n.id, ...nodeBox(n) });
+    const measure = (n) => {
+      const box = nodeBox(n);
+      const input = portCenter(n.id, 'in'), output = portCenter(n.id, 'out');
+      return { id: n.id, ...box, inY: input ? input.y - n.y : box.h / 2, outY: output ? output.y - n.y : box.h / 2 };
+    };
     const positions = planNodeLayout(targets.map(measure), state.links, state.nodes.filter((n) => !ids.has(n.id)).map(measure));
     positions.forEach(({ id, x, y }) => {
       const n = getNode(id);

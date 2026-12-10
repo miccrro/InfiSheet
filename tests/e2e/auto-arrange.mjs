@@ -28,6 +28,70 @@ function verify(nodes, links, obstacles = []) {
 }
 assert.deepEqual(plan([], []), []);
 verify([box('only', -10, 25)], []);
+const alignedChains = verify(
+  [
+    { ...box('left1', 0, 0, 200, 80), inY: 55, outY: 55 },
+    { ...box('right1', 500, 900, 250, 320), inY: 175, outY: 175 },
+    { ...box('left2', 0, 800, 300, 240), inY: 135, outY: 135 },
+    { ...box('right2', 500, 10, 180, 100), inY: 65, outY: 65 },
+  ],
+  [
+    { from: 'left1', to: 'right1' },
+    { from: 'left2', to: 'right2' },
+  ]
+);
+for (const suffix of ['1', '2']) {
+  const a = alignedChains['left' + suffix],
+    b = alignedChains['right' + suffix];
+  assert.ok(Math.abs(a.y + a.outY - b.y - b.inY) <= 1, '不同尺寸的左右节点按实际连线端口等高');
+}
+assert.ok(
+  Math.max(alignedChains.left1.y + alignedChains.left1.h, alignedChains.right1.y + alignedChains.right1.h) <
+    Math.min(alignedChains.left2.y, alignedChains.right2.y),
+  '独立链路各占一行，不跨行混排'
+);
+const joined = verify(
+  [
+    box('s1', 0, 0, 200, 120),
+    box('s2', 0, 500, 200, 120),
+    box('t1', 500, 500, 200, 120),
+    box('t2', 500, 0, 200, 120),
+    box('join', 900, 200, 200, 120),
+  ],
+  [
+    ['s1', 't1'],
+    ['s2', 't2'],
+    ['t1', 'join'],
+    ['t2', 'join'],
+  ].map(([from, to]) => ({ from, to }))
+);
+assert.equal(joined.s1.y, joined.t1.y, '汇合链路的左上节点连接右上节点');
+assert.equal(joined.s2.y, joined.t2.y, '汇合链路的左下节点连接右下节点');
+assert.ok((joined.s1.y - joined.s2.y) * (joined.t1.y - joined.t2.y) > 0, '左右两列上下顺序一致，不出现交叉');
+const mergedInputs = verify(
+  [
+    ['a', 0, 2217, 448, 477, 253.390625],
+    ['b', 1344, 1457, 448, 281, 155.390625],
+    ['c', 0, 3942, 448, 281, 155.390625],
+    ['d', 1888, 537, 448, 281, 155.046875],
+    ['e', 0, 3103, 640, 191, 110.390625],
+    ['f', 0, 3787, 640, 91, 60.390625],
+    ['g', 1888, -482, 360, 331, 180.40625],
+  ].map(([id, x, y, w, h, port]) => ({ ...box(id, x, y, w, h), inY: port, outY: port })),
+  [
+    ['a', 'b'],
+    ['c', 'g'],
+    ['b', 'g'],
+    ['e', 'g'],
+    ['f', 'g'],
+    ['c', 'd'],
+    ['b', 'd'],
+  ].map(([from, to]) => ({ from, to }))
+);
+assert.ok(
+  Math.abs(mergedInputs.a.y + mergedInputs.a.outY - mergedInputs.b.y - mergedInputs.b.inY) <= 1,
+  '多输入汇合不能挤歪旁边的一对一链路'
+);
 const nodes = [
   box('a', 700, 110, 300, 240),
   box('b', 20, 180, 190, 160),
@@ -132,6 +196,15 @@ try {
   await arrange();
   const after = await positions();
   assert.ok(after.a[0] < after.b[0] && after.b[0] < after.c[0]);
+  const endpoints = await page.evaluate(`(() => {
+    const center = key => { const r = document.querySelector('[data-port="' + key + '"]').getBoundingClientRect();
+      return { x:r.x+r.width/2, y:r.y+r.height/2 }; };
+    return [['a:out','b:in'], ['b:out','c:in']].map(([from,to]) => ({ from:center(from), to:center(to) }));
+  })()`);
+  assert.ok(
+    endpoints.every((e) => e.to.x > e.from.x && Math.abs(e.to.y - e.from.y) <= 1),
+    '浏览器中左右连线端口实际等高 ' + JSON.stringify(endpoints)
+  );
   assert.notDeepEqual(after, before);
   assert.equal(
     await page.evaluate(`window.originalPlayer === document.querySelector('#nodes video')`),
