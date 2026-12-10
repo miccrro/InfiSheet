@@ -132,16 +132,16 @@ try {
   // 双指捏合：开始时中点下的世界点必须一直钉在手指中点下，缩放范围跟滚轮一致。
   const pinchView = new Function(`${pickFn(appSrc, 'pinchView')}\nreturn pinchView;`)();
   const pinchAtCenter = pinchView(
-    { x: 0, y: 0, k: 1 }, { x: 100, y: 100 }, { x: 120, y: 100 }, 100, 200, 0.15, 8);
+    { x: 0, y: 0, k: 1 }, { x: 100, y: 100 }, { x: 120, y: 100 }, 100, 200, 0.05, 8);
   check('双指捏合以两指中点为中心缩放',
     Math.abs(pinchAtCenter.k - 2) < 1e-9 && Math.abs(pinchAtCenter.x + 80) < 1e-9
       && Math.abs(pinchAtCenter.y + 100) < 1e-9, JSON.stringify(pinchAtCenter));
   const pinchCapped = pinchView(
-    { x: 0, y: 0, k: 1 }, { x: 100, y: 100 }, { x: 100, y: 100 }, 100, 1000, 0.15, 8);
-  check('双指捏合缩放钳在 15% ~ 800%', pinchCapped.k === 8,
+    { x: 0, y: 0, k: 1 }, { x: 100, y: 100 }, { x: 100, y: 100 }, 100, 1000, 0.05, 8);
+  check('双指捏合缩放钳在 5% ~ 800%', pinchCapped.k === 8,
     JSON.stringify(pinchCapped));
   const pinchZero = pinchView(
-    { x: 10, y: 20, k: 0.5 }, { x: 1, y: 1 }, { x: 2, y: 2 }, 0, 100, 0.15, 8);
+    { x: 10, y: 20, k: 0.5 }, { x: 1, y: 1 }, { x: 2, y: 2 }, 0, 100, 0.05, 8);
   check('双指距离为 0 时不动视图',
     pinchZero.x === 10 && pinchZero.y === 20 && pinchZero.k === 0.5, JSON.stringify(pinchZero));
   const refEncodeType = appSrc.includes('function refEncodeType(')

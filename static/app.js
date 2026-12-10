@@ -287,8 +287,8 @@
   /* ---------------- 工具 ---------------- */
   const uid = (p) => `${p}${state.seq++}`;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  // 画布缩放范围：15% ~ 800%（800% 用来抠像素级对齐、看 1px 的边）
-  const ZOOM_MIN = 0.15;
+  // 画布缩放范围：5% ~ 800%（800% 用来抠像素级对齐、看 1px 的边）
+  const ZOOM_MIN = 0.05;
   const ZOOM_MAX = 8;
   const getNode = (id) => state.nodes.find((n) => n.id === id) || state.storyboard.find((n) => n.id === id);
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
