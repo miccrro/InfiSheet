@@ -5271,8 +5271,8 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
   overflow-x: auto; overflow-y: hidden;
 }
 .unified-generator .gen-chips-main > .gen-refs .gen-ref {
-  box-sizing: border-box; flex: 0 0 40px;
-  width: 40px; height: 46px; border-radius: 8px;
+  box-sizing: border-box; flex: 0 0 46px;
+  width: 46px; height: 46px; aspect-ratio: 1; border-radius: 8px;
   border: 1px solid #303030; outline: none;
 }
 
@@ -5318,7 +5318,8 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 /* Shared icon and label positions for upload, selection and text cards. */
 .unified-generator:not(.op-on) .gen-chips .gen-upload,
 .unified-generator:not(.op-on) .gen-chips .gen-material {
-  position: relative; flex: 0 0 40px; width: 40px; padding: 0;
+  box-sizing: border-box; position: relative; flex: 0 0 46px;
+  width: 46px; height: 46px; aspect-ratio: 1; padding: 0;
 }
 .unified-generator .gen-chips .gen-upload > .oi,
 .unified-generator .gen-chips .gen-material > .oi,
@@ -5342,10 +5343,10 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
   aspect-ratio: 1; padding: 5px;
 }
 
-.unified-generator:not(.op-on):not(.in-big) .gen-chips-main > .video-reference {
-  box-sizing: border-box; position: relative; flex: 0 0 40px;
-  width: 40px; min-width: 40px; max-width: 40px;
-  height: 46px; margin: 0; padding: 0;
+.unified-generator:not(.op-on) .gen-chips-main > .video-reference {
+  box-sizing: border-box; position: relative; flex: 0 0 46px;
+  width: 46px; min-width: 46px; max-width: 46px;
+  height: 46px; aspect-ratio: 1; margin: 0; padding: 0;
   border: 1px solid #303030; border-radius: 8px; background: #252525;
   overflow: hidden;
 }
