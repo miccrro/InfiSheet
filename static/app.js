@@ -2265,7 +2265,7 @@
     mention.setAttribute('aria-label', `引用图片：${refLabelFn(n)(src)}`);
     mention.onpointerdown = (ev) => {
       ev.preventDefault(); ev.stopPropagation();
-      const el = editor(); sides = el ? promptSides(el) : null;
+      const el = editor(); sides = el ? promptSides(el, true) : null;
     };
     mention.onkeydown = (ev) => {
       if (ev.key === 'Enter' || ev.key === ' ') ev.stopPropagation();
@@ -2274,7 +2274,7 @@
     mention.onclick = (ev) => {
       ev.stopPropagation();
       const el = editor(); if (!el) return;
-      const { before, after } = sides || promptSides(el); sides = null;
+      const { before, after } = sides || promptSides(el, true); sides = null;
       n.gen.refOrder = videoRefsInPrompt(n).map((ref) => ref.node.id);
       const token = `@[${refLabelFn(n)(src)}]`;
       n.gen.extras = [...new Set([...(n.gen.extras || []), src.id])];
@@ -2543,8 +2543,8 @@
     sel.addRange(r);
   }
 
-  // 光标前 / 后的纯文本（胶囊算成 @[名字]）
-  function promptSides(el) {
+  // 光标前 / 后的纯文本（胶囊算成 @[名字]）；替换时跳过选区。
+  function promptSides(el, replaceSelection = false) {
     const sel = window.getSelection();
     const box = (frag) => {
       const d = document.createElement('div');
@@ -2556,7 +2556,7 @@
     if (!el.contains(r.commonAncestorContainer)) return { before: promptText(el), after: '' };
     const b = document.createRange();
     b.selectNodeContents(el);
-    b.setEnd(r.endContainer, r.endOffset);
+    b.setEnd(replaceSelection ? r.startContainer : r.endContainer, replaceSelection ? r.startOffset : r.endOffset);
     const a = document.createRange();
     a.selectNodeContents(el);
     a.setStart(r.endContainer, r.endOffset);

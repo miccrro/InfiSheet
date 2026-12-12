@@ -149,9 +149,29 @@ try {
   assert.ok(await page.evaluate(`(() => {const el=document.querySelector('.be-mask .gen-prompt'),chip=el.querySelectorAll('.gen-chip[data-node="a"]')[1],range=getSelection().getRangeAt(0);return range.startContainer===chip.nextSibling&&range.startOffset===1;})()`), '重复引用后光标跟随新插入的胶囊');
   await page.click('.be-done');
   assert.deepEqual(await order(), ['a', 'b'], '关闭放大面板保留顺序');
+  for (const backwards of [false, true]) {
+    await page.evaluate(`(() => {
+      const el=document.querySelector('.node[data-id="v"] .gen-prompt');
+      el.textContent='前文{{Mixed 1}}后文';el.dispatchEvent(new Event('input',{bubbles:true}));el.focus();
+      const text=el.firstChild,end=text.textContent.indexOf('后文');
+      getSelection().setBaseAndExtent(text,${backwards}?end:2,text,${backwards}?2:end);
+    })()`);
+    await page.click(`${row} [data-source-id="a"] .gen-ref-at`);
+    assert.equal(await page.evaluate(`document.querySelector('.node[data-id="v"] .gen-prompt').textContent`),
+      '前文图片 #1 后文', '点击 @ 用引用替换选中文字，保留前后内容（含反向选区）');
+  }
+  await page.click('.node[data-id="v"] .gen-expand');
+  await page.evaluate(`(() => {
+    const el=document.querySelector('.be-mask .gen-prompt');el.focus();
+    const r=document.createRange();r.selectNodeContents(el);getSelection().removeAllRanges();getSelection().addRange(r);
+  })()`);
+  await page.click('.be-mask [data-source-id="b"] .gen-ref-at');
+  assert.equal(await page.evaluate(`document.querySelector('.be-mask .gen-prompt').textContent.trim()`),
+    '图片 #2', '放大面板全选时替换整段文字及已有引用');
+  await page.click('.be-done');
   await page.screenshot(path.join(TMP, 'reference-thumbnails.png'), { selector: '.node[data-id="v"] .gen-panel' });
   assert.deepEqual(page.errors.filter((error) => error.kind === 'exception'), []);
-  console.log('PASS 参考图拖动、右下角 @ 按钮、单击图片不引用、光标插入、键盘、保存、工作流顺序与移除');
+  console.log('PASS 参考图拖动、@ 按钮插入及替换选区、反向选择、放大面板全选、键盘、保存、工作流顺序与移除');
 } catch (error) {
   if (page) {
     console.log(await page.evaluate(`JSON.stringify({events:window.thumbnailDragEvents,refs:Array.from(document.querySelectorAll('${row} .gen-ref')).map(el=>({id:el.dataset.sourceId,cls:el.className})),errors:window.thumbnailGraphs?.length})`));
