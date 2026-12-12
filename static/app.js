@@ -2255,17 +2255,23 @@
     const editor = () => item.closest('.gen-panel')?.querySelector('.gen-prompt');
     item.classList.add('ref-interactive');
     item.tabIndex = 0; item.setAttribute('role', 'group');
-    item.setAttribute('aria-label', `引用图片：${refLabelFn(n)(src)}`);
-    item.setAttribute('aria-keyshortcuts', 'Enter Space Alt+ArrowLeft Alt+ArrowRight');
-    item.title += '\n拖动调整顺序 · 单击插入 @图片 · Alt+左右方向键排序';
+    item.setAttribute('aria-label', `参考图片：${refLabelFn(n)(src)}`);
+    item.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
+    item.title += '\n拖动调整顺序 · 点击右下角 @ 插入引用 · Alt+左右方向键排序';
     item.draggable = true;
-    item.onpointerdown = (ev) => {
-      if (ev.target.closest('button')) return;
-      ev.stopPropagation();
+    const mention = document.createElement('button');
+    mention.type = 'button'; mention.className = 'gen-ref-at'; mention.textContent = '@';
+    mention.title = '插入 @图片引用';
+    mention.setAttribute('aria-label', `引用图片：${refLabelFn(n)(src)}`);
+    mention.onpointerdown = (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
       const el = editor(); sides = el ? promptSides(el) : null;
     };
-    item.onclick = (ev) => {
-      if (ev.target.closest('button')) return;
+    mention.onkeydown = (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') ev.stopPropagation();
+    };
+    item.onpointerdown = (ev) => { if (!ev.target.closest('button')) ev.stopPropagation(); };
+    mention.onclick = (ev) => {
       ev.stopPropagation();
       const el = editor(); if (!el) return;
       const { before, after } = sides || promptSides(el); sides = null;
@@ -2278,6 +2284,7 @@
       el.dispatchEvent(new Event('input', { bubbles: true }));
       refreshVideoPreview(n); queueSave(); commit();
     };
+    item.appendChild(mention);
     item.onkeydown = (ev) => {
       if (ev.target !== item) return;
       if (ev.altKey && ['ArrowLeft', 'ArrowRight'].includes(ev.key)) {
@@ -2287,8 +2294,6 @@
         if (!refs[next]) return;
         moveVideoReference(n, src.id, refs[next].node.id, next > index);
         document.querySelector(`[data-refs-for="${CSS.escape(n.id)}"] [data-source-id="${CSS.escape(src.id)}"]`)?.focus();
-      } else if (ev.key === 'Enter' || ev.key === ' ') {
-        ev.preventDefault(); ev.stopPropagation(); sides = null; item.click();
       }
     };
     item.ondragstart = (ev) => {

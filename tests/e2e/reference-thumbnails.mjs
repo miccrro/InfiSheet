@@ -71,7 +71,7 @@ try {
   assert.deepEqual(await order(), ['c', 'a', 'b'], '未设置顺序的旧项目保留原来的引用优先顺序');
   const point = (id, side = 0.5) => page.evaluate(`(() => {
     const r=document.querySelector('${row} [data-source-id="${id}"]').getBoundingClientRect();
-    return {x:r.left+r.width*${side},y:r.top+r.height/2};
+    return {x:r.left+r.width*${side},y:r.top+r.height*0.4};
   })()`);
   const drag = async (from, to) => {
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...from });
@@ -91,12 +91,18 @@ try {
   await drag(await point('a'), { x: 1100, y: 750 });
   assert.deepEqual(await order(), ['b', 'c', 'a'], '拖出缩略图区域取消排序');
   assert.equal(await page.evaluate(`document.querySelectorAll('#nodes .node').length`), 5, '拖出不新增节点');
+  const imagePoint = await point('a', 0.35);
+  await page.clickAt(imagePoint.x, imagePoint.y);
+  assert.equal(await page.evaluate(`document.querySelector('.node[data-id="v"] .gen-prompt').textContent`), beforePrompt,
+    '单击图片不再插入引用');
+  assert.ok(await page.evaluate(`(() => {const item=document.querySelector('${row} [data-source-id="a"]'),button=item.querySelector('.gen-ref-at');if(!button)return false;const r=item.getBoundingClientRect(),b=button.getBoundingClientRect();return r.right-b.right>=1&&r.right-b.right<=5&&r.bottom-b.bottom>=1&&r.bottom-b.bottom<=5;})()`),
+    '@ 按钮位于缩略图右下角');
   await page.evaluate(`(() => {
     const el=document.querySelector('.node[data-id="v"] .gen-prompt');el.focus();
     const r=document.createRange();r.setStart(el.firstChild,3);r.collapse(true);
     const s=getSelection();s.removeAllRanges();s.addRange(r);
   })()`);
-  await page.click(`${row} [data-source-id="a"]`);
+  await page.click(`${row} [data-source-id="a"] .gen-ref-at`);
   assert.equal(await page.evaluate(`document.querySelector('.node[data-id="v"] .gen-prompt .gen-chip')?.dataset.node`), 'a');
   assert.match(await page.evaluate(`document.querySelector('.node[data-id="v"] .gen-prompt').textContent`), /^开头 图片 #1/);
   assert.deepEqual(await order(), ['b', 'c', 'a'], '点击引用不改变手动顺序');
@@ -134,6 +140,10 @@ try {
   await page.key('ArrowLeft', { code: 'ArrowLeft', keyCode: 37, modifiers: 1 });
   assert.deepEqual(await page.evaluate(`Array.from(document.querySelectorAll('.be-mask .ref-interactive')).map(el=>el.dataset.sourceId)`), ['a', 'b']);
   await page.key('Enter', { code: 'Enter', keyCode: 13 });
+  assert.equal(await page.evaluate(`document.querySelectorAll('.be-mask .gen-chip[data-node="a"]').length`), 1,
+    '缩略图本身的 Enter 不插入引用');
+  await page.evaluate(`document.querySelector('.be-mask [data-source-id="a"] .gen-ref-at').focus()`);
+  await page.key('Enter', { code: 'Enter', keyCode: 13, text: '\r' });
   assert.equal(await page.evaluate(`document.querySelectorAll('.be-mask .gen-chip[data-node="a"]').length`), 2,
     '放大面板内也可插入重复引用');
   assert.ok(await page.evaluate(`(() => {const el=document.querySelector('.be-mask .gen-prompt'),chip=el.querySelectorAll('.gen-chip[data-node="a"]')[1],range=getSelection().getRangeAt(0);return range.startContainer===chip.nextSibling&&range.startOffset===1;})()`), '重复引用后光标跟随新插入的胶囊');
@@ -141,7 +151,7 @@ try {
   assert.deepEqual(await order(), ['a', 'b'], '关闭放大面板保留顺序');
   await page.screenshot(path.join(TMP, 'reference-thumbnails.png'), { selector: '.node[data-id="v"] .gen-panel' });
   assert.deepEqual(page.errors.filter((error) => error.kind === 'exception'), []);
-  console.log('PASS 参考图真实拖动、光标处单击引用、重名图片、键盘排序、撤销、保存重开、实际提交顺序与移除');
+  console.log('PASS 参考图拖动、右下角 @ 按钮、单击图片不引用、光标插入、键盘、保存、工作流顺序与移除');
 } catch (error) {
   if (page) {
     console.log(await page.evaluate(`JSON.stringify({events:window.thumbnailDragEvents,refs:Array.from(document.querySelectorAll('${row} .gen-ref')).map(el=>({id:el.dataset.sourceId,cls:el.className})),errors:window.thumbnailGraphs?.length})`));
