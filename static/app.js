@@ -1281,6 +1281,7 @@
     { id: 'minimax', name: 'MiniMax H3' },
     { id: 'zimage', name: 'Z-Image · 造相（含 Turbo）' },
     { id: 'ming', name: 'Ming-Image-0.2 · inclusionAI' },
+    { id: 'ideogram', name: 'Ideogram 4.6' }, // https://ideogram.ai/favicon.svg
   ];
   const WF_ICON_MAP = {};
   WF_ICONS.forEach((ic) => { WF_ICON_MAP[ic.id] = ic; });
