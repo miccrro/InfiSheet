@@ -170,8 +170,69 @@ try {
     '图片 #2', '放大面板全选时替换整段文字及已有引用');
   await page.click('.be-done');
   await page.screenshot(path.join(TMP, 'reference-thumbnails.png'), { selector: '.node[data-id="v"] .gen-panel' });
+  for (const [mode, tab] of [['image', 2], ['text', 1]]) {
+    await page.click(`.node[data-id="v"] .generation-tabs .tab:nth-child(${tab})`);
+    await page.waitFor(`document.querySelectorAll('${row} .gen-ref:not(.gen-ref-text)').length===2`);
+    assert.equal(await page.evaluate(`document.querySelectorAll('${row} .gen-ref-at').length`), 2,
+      `${mode} 模块的每张参考图都有 @ 按钮`);
+    await page.evaluate(`(() => {
+      const el=document.querySelector('.node[data-id="v"] .gen-prompt');el.textContent='前文待替换后文';
+      el.dispatchEvent(new Event('input',{bubbles:true}));el.focus();
+      getSelection().setBaseAndExtent(el.firstChild,2,el.firstChild,5);
+    })()`);
+    await page.click(`${row} [data-source-id="a"] .gen-ref-at`);
+    assert.equal(await page.evaluate(`document.querySelector('.node[data-id="v"] .gen-prompt').textContent`), '前文图片 #1 后文');
+    assert.equal(await page.evaluate(`document.querySelector('.node[data-id="v"] .gen-chip img')?.getAttribute('src')`),
+      await page.evaluate(`document.querySelector('${row} [data-source-id="a"] > img').getAttribute('src')`));
+    if (mode === 'image') {
+      await page.click('.node[data-id="v"] .gen-expand');
+      await page.click('.be-mask [data-source-id="b"] .gen-ref-at');
+      assert.equal(await page.evaluate(`document.querySelectorAll('.be-mask .gen-chip').length`), 2, '图片放大面板也可引用');
+      await page.click('.be-done');
+    }
+    await page.key('s', { code: 'KeyS', keyCode: 83, modifiers: 2 });
+    await page.waitFor(`document.querySelector('#saveState').textContent==='已保存'`);
+    const canvas = (await (await fetch(server.base + 'api/projects/thumbnail-test')).json()).canvas;
+    assert.ok(canvas.nodes.find(node => node.id === 'v').gen.prompt.includes('@[图片 #1]'), `${mode} 保存引用标记`);
+    await page.screenshot(path.join(TMP, `reference-thumbnails-${mode}.png`), { selector: '.node[data-id="v"] .gen-panel' });
+  }
+  await page.click('.node[data-id="v"] .generation-tabs .tab:nth-child(3)');
+  await page.key('s', { code: 'KeyS', keyCode: 83, modifiers: 2 });
+  await page.waitFor(`document.querySelector('#saveState').textContent==='已保存'`);
+  const manual = (await (await fetch(server.base + 'api/projects/thumbnail-test')).json()).canvas;
+  const uploadedVideo = manual.nodes.find(node => node.id === 'v');
+  uploadedVideo.gen.reference = manual.nodes.find(node => node.id === 'a').dataURL;
+  uploadedVideo.gen.prompt = '前文待替换后文'; uploadedVideo.artifacts = [];
+  fs.writeFileSync(path.join(dataDir, 'projects', 'thumbnail-test.json'), JSON.stringify(manual));
+  await page.goto(server.base + '?thumbnails=' + (++visit) + '#canvas');
+  await page.waitFor(`document.querySelector('#projectName')?.value==='缩略图交互测试'`);
+  await page.waitFor(`document.querySelector('.node[data-id="v"] .n-genon')`);
+  await page.click('.node[data-id="v"] .node-card');
+  if (await page.evaluate(`document.querySelector('.node[data-id="v"] .n-genon').getAttribute('aria-expanded')==='false'`))
+    await page.click('.node[data-id="v"] .n-genon');
+  await page.waitFor(`document.querySelector('.node[data-id="v"] .video-reference img')`);
+  assert.equal(await page.evaluate(`!!document.querySelector('.node[data-id="v"] .video-reference .gen-ref-at')`), true,
+    '视频单独上传的参考图也有 @ 按钮');
+  await page.evaluate(`(() => {
+    const el=document.querySelector('.node[data-id="v"] .gen-prompt');el.focus();
+    getSelection().setBaseAndExtent(el.firstChild,2,el.firstChild,5);
+  })()`);
+  await page.click('.node[data-id="v"] .video-reference .gen-ref-at');
+  assert.equal(await page.evaluate(`document.querySelector('.node[data-id="v"] .gen-chip img')?.getAttribute('src')`),
+    await page.evaluate(`document.querySelector('.node[data-id="v"] .video-reference > img').getAttribute('src')`));
+  await page.click(`${row} [data-source-id="a"] .gen-ref-at`);
+  await page.click('.node[data-id="v"] .gen-run');
+  await page.waitFor('thumbnailGraphs.length===1');
+  assert.match(await page.evaluate('thumbnailGraphs[0].text.inputs.text'), /前文图1 图1 后文/,
+    '上传参考图及同一张连线图片的引用都映射到实际的图1');
+  await page.waitFor(`document.querySelector('.node[data-id="v"] .gen-run')
+    && !document.querySelector('.node[data-id="v"] .gen-run.busy')`);
+  await page.click('.node[data-id="v"] .video-reference .gen-ref-x');
+  assert.equal(await page.evaluate(`document.querySelector('.node[data-id="v"] .video-reference').classList.contains('hidden')`), true);
+  assert.equal(await page.evaluate(`!!document.querySelector('.node[data-id="v"] .gen-chip[data-name="上传参考图"]')`), false,
+    '移除上传参考图时同步移除它的引用');
   assert.deepEqual(page.errors.filter((error) => error.kind === 'exception'), []);
-  console.log('PASS 参考图拖动、@ 按钮插入及替换选区、反向选择、放大面板全选、键盘、保存、工作流顺序与移除');
+  console.log('PASS 文本/图片/视频参考图 @ 按钮、上传参考图、替换选区、放大、保存、拖动及实际工作流引用');
 } catch (error) {
   if (page) {
     console.log(await page.evaluate(`JSON.stringify({events:window.thumbnailDragEvents,refs:Array.from(document.querySelectorAll('${row} .gen-ref')).map(el=>({id:el.dataset.sourceId,cls:el.className})),errors:window.thumbnailGraphs?.length})`));

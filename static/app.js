@@ -1032,9 +1032,9 @@
     input.className = 'gen-prompt'; input.contentEditable = 'true';
     input.setAttribute('role', 'textbox'); input.setAttribute('aria-label', '文本生成要求');
     input.setAttribute('aria-multiline', 'true'); input.dataset.ph = '描述你想要生成的文本';
-    input.textContent = g.prompt || ''; input.classList.toggle('is-empty', !g.prompt);
+    fillPrompt(input, g.prompt || '', n); input.classList.toggle('is-empty', !g.prompt);
     input.oninput = () => {
-      g.prompt = input.innerText; input.classList.toggle('is-empty', !g.prompt); queueSave();
+      g.prompt = promptText(input); input.classList.toggle('is-empty', !g.prompt); queueSave();
     };
     const chips = document.createElement('div');
     chips.className = 'gen-chips';
@@ -2173,7 +2173,9 @@
   // 正则写在函数里（不提出去当常量）：这个函数要能被测试单独抠出来跑。
   function refMarks(text, refs) {
     const idx = new Map();
-    (refs || []).forEach((r, i) => { if (!idx.has(r.label)) idx.set(r.label, i + 1); });
+    (refs || []).forEach((r, i) => {
+      [r.label, ...(r.aliases || [])].forEach((label) => { if (!idx.has(label)) idx.set(label, i + 1); });
+    });
     return String(text || '')
       .replace(/@\[([^\]\n]{0,40})\]/g, (_, name) => (idx.has(name) ? `图${idx.get(name)}` : ''))
       .replace(/[ \t]{2,}/g, ' ')
@@ -2250,15 +2252,13 @@
     queueSave(); commit();
   }
 
-  function bindVideoReferenceThumbnail(item, n, src) {
+  function bindReferenceMention(item, n, src) {
     let sides = null;
     const editor = () => item.closest('.gen-panel')?.querySelector('.gen-prompt');
-    item.classList.add('ref-interactive');
+    item.classList.add('ref-mention');
     item.tabIndex = 0; item.setAttribute('role', 'group');
     item.setAttribute('aria-label', `参考图片：${refLabelFn(n)(src)}`);
-    item.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
-    item.title += '\n拖动调整顺序 · 点击右下角 @ 插入引用 · Alt+左右方向键排序';
-    item.draggable = true;
+    item.title += '\n点击右下角 @ 插入引用，选中文字时替换';
     const mention = document.createElement('button');
     mention.type = 'button'; mention.className = 'gen-ref-at'; mention.textContent = '@';
     mention.title = '插入 @图片引用';
@@ -2275,16 +2275,25 @@
       ev.stopPropagation();
       const el = editor(); if (!el) return;
       const { before, after } = sides || promptSides(el, true); sides = null;
-      n.gen.refOrder = videoRefsInPrompt(n).map((ref) => ref.node.id);
+      if (n.type === 'video') n.gen.refOrder = videoRefsInPrompt(n).map((ref) => ref.node.id);
       const token = `@[${refLabelFn(n)(src)}]`;
-      n.gen.extras = [...new Set([...(n.gen.extras || []), src.id])];
+      if (getNode(src.id)) n.gen.extras = [...new Set([...(n.gen.extras || []), src.id])];
       closeRefMenu();
       fillPrompt(el, `${before}${token} ${after}`, n);
       el.focus(); caretAfterToken(el, token, before.split(token).length - 1);
       el.dispatchEvent(new Event('input', { bubbles: true }));
-      refreshVideoPreview(n); queueSave(); commit();
+      if (n.type === 'video') refreshVideoPreview(n);
+      queueSave(); commit();
     };
     item.appendChild(mention);
+  }
+
+  function bindVideoReferenceThumbnail(item, n, src) {
+    bindReferenceMention(item, n, src);
+    item.classList.add('ref-interactive');
+    item.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
+    item.title += '\n拖动调整顺序 · Alt+左右方向键排序';
+    item.draggable = true;
     item.onkeydown = (ev) => {
       if (ev.target !== item) return;
       if (ev.altKey && ['ArrowLeft', 'ArrowRight'].includes(ev.key)) {
@@ -2322,7 +2331,7 @@
 
   function renderRefs(n) {
     hideReferencePreview();
-    const wrap = (n.type === 'video' ? document : nodesEl).querySelector(`[data-refs-for="${CSS.escape(n.id)}"]`);
+    const wrap = document.querySelector(`[data-refs-for="${CSS.escape(n.id)}"]`);
     if (!wrap) return;
     const refs = n.type === 'video' ? videoRefsInPrompt(n) : refsOf(n);
     const texts = state.links.filter((link) => link.to === n.id && link.toKey === 'in')
@@ -2366,6 +2375,7 @@
       const num = refs.length > 1 ? `<span class="gen-ref-n">${i + 1}</span>` : '';
       item.innerHTML = `<img src="${esc(r.node.dataURL)}" alt="" draggable="false" />${num}<button class="gen-ref-x" title="取消这张参考图">✕</button>`;
       if (n.type === 'video') bindVideoReferenceThumbnail(item, n, r.node);
+      else bindReferenceMention(item, n, r.node);
       item.querySelector('.gen-ref-x').onclick = (ev) => {
         ev.stopPropagation();
         // 连线来的只摘掉「这一条」，别的一起端掉就太狠了
@@ -2445,8 +2455,7 @@
   function nodeByTitle(name, owner) {
     const m = /^([\s\S]*) #(\d+)$/.exec(name);
     const base = m ? m[1] : name;
-    const pool = state.nodes.filter((x) => x.type === 'image'
-      && x.id !== (owner && owner.id) && x.dataURL && (x.title || '图片') === base);
+    const pool = referenceImagePool(owner).filter((x) => (x.title || '图片') === base);
     if (m) return pool[Number(m[2]) - 1] || pool[0] || null;
     return pool[0] || null;
   }
@@ -2455,8 +2464,10 @@
   // 编号就是它在参考图列表里的位置（连线 → 经文本 → @ 引用，同一套顺序）。
   function refIndexOf(owner, name) {
     if (!owner) return 0;
+    if (owner.type === 'video') return videoReferenceListOf(owner, owner.gen?.prompt, owner.gen?.videoType)
+      .findIndex((ref) => ref.label === name) + 1;
     const labelOf = refLabelFn(owner);
-    const refs = owner.type === 'video' ? videoRefsInPrompt(owner) : refsOf(owner);
+    const refs = refsOf(owner);
     return refs.findIndex((r) => labelOf(r.node) === name) + 1;
   }
 
@@ -2587,10 +2598,25 @@
     return { linked: linked.filter((r) => hit(r.node)), canvas: canvas.filter((r) => hit(r.node)) };
   }
 
+  function uploadedVideoReference(n) {
+    return n?.type === 'video' && n.gen?.reference
+      ? { id: `${n.id}:reference`, type: 'image', title: '上传参考图', dataURL: n.gen.reference }
+      : null;
+  }
+
+  function referenceImagePool(owner) {
+    const pool = state.nodes.filter((x) => x.type === 'image' && x.id !== owner?.id && x.dataURL);
+    const uploaded = uploadedVideoReference(owner);
+    if (uploaded) pool.push(uploaded);
+    if (owner && (state.storyboard.includes(owner) || Number.isFinite(owner.storyboardOrder))
+      && state.storyboardReference?.dataURL) pool.push(state.storyboardReference);
+    return pool;
+  }
+
   // 好几个节点都叫默认的「图片」时根本分不清：重名的按画布顺序补 #1 #2。
-  // 编号只在「画布上的候选图」里排，不把目标节点和空图算进去，两个标签页看到的号也一致。
+  // 编号按候选图顺序排，不把目标节点和空图算进去，两个标签页看到的号也一致。
   function refLabelFn(n) {
-    const pool = state.nodes.filter((x) => x.type === 'image' && x.id !== n.id && x.dataURL);
+    const pool = referenceImagePool(n);
     const counts = {};
     pool.forEach((x) => { const k = x.title || '图片'; counts[k] = (counts[k] || 0) + 1; });
     const seen = {};
@@ -4570,13 +4596,18 @@
     const push = (dataURL, label = '') => {
       if (!dataURL) return;
       const existing = byData.get(dataURL);
-      if (existing) { if (!existing.label && label) existing.label = label; return; }
+      if (existing) {
+        if (!existing.label && label) existing.label = label;
+        else if (label && label !== existing.label) existing.aliases = [...new Set([...(existing.aliases || []), label])];
+        return;
+      }
       const item = { dataURL, label };
       byData.set(dataURL, item);
       list.push(item);
     };
-    push(n && n.gen && n.gen.reference || '');
     const labelOf = refLabelFn(n);
+    const uploaded = uploadedVideoReference(n);
+    if (uploaded) push(uploaded.dataURL, labelOf(uploaded));
     videoRefsInPrompt(n).forEach((ref) => push(ref.node.dataURL, labelOf(ref.node)));
     return videoType === 'first_last' ? list.slice(0, 2) : list;
   }
@@ -4912,15 +4943,26 @@
       referenceRow.innerHTML = '';
       referenceRow.classList.toggle('hidden', !g.reference);
       if (!g.reference) return;
+      referenceRow.title = '上传参考图';
       const image = document.createElement('img');
       image.src = g.reference; image.alt = '视频首帧参考图';
+      image.draggable = false;
+      const source = uploadedVideoReference(n);
       const remove = document.createElement('button');
       remove.type = 'button'; remove.className = 'gen-ref-x';
       remove.textContent = '✕'; remove.title = '取消这张参考图';
       remove.onclick = (ev) => {
-        ev.stopPropagation(); g.reference = ''; syncReference(); refreshVideoPreview(n); queueSave(); commit();
+        ev.stopPropagation();
+        const token = `@[${refLabelFn(n)(source)}]`;
+        const editor = panel.querySelector('.gen-prompt');
+        if (editor && promptText(editor).includes(token)) {
+          fillPrompt(editor, promptText(editor).split(token).join(''), n);
+          editor.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        g.reference = ''; syncReference(); refreshVideoPreview(n); queueSave(); commit();
       };
       referenceRow.append(image, remove);
+      bindReferenceMention(referenceRow, n, source);
     };
     syncReference();
     const upload = addChip('上传', icon('plus'), () => {
@@ -5524,7 +5566,7 @@
       const imageSlots = (analysis.slots || []).filter((slot) => slot.kind === 'image');
       const referenceSources = imageSlots.length ? videoReferenceListOf(n, prompt, g.videoType) : [];
       const mappedReferenceSources = referenceSources.slice(0, imageSlots.length);
-      const promptRefs = mappedReferenceSources.map((source) => ({ label: source.label }));
+      const promptRefs = mappedReferenceSources.map((source) => ({ label: source.label, aliases: source.aliases }));
       const markedPrompt = g.videoType === 'text'
         ? prompt.replace(/@\[([^\]\n]{0,40})\]/g, '$1').trim()
         : refMarks(prompt, promptRefs);

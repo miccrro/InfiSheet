@@ -343,9 +343,9 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
 .popmenu button.danger, button.danger { color: var(--err); }
 .popmenu-title { color: var(--dim); }
 
-/* 视频参考图：拖动排序，右下角 @ 引用；拖放标记沿用系统蓝。 */
+/* 各生成模块共用右下角 @ 引用；视频参考图另支持拖动排序。 */
 .gen-ref.ref-interactive { cursor: grab; }
-.gen-ref.ref-interactive > img { pointer-events: none; }
+.gen-ref.ref-mention > img { pointer-events: none; }
 .gen-ref .gen-ref-at {
   position: absolute; right: 2px; bottom: 2px; z-index: 2;
   display: grid; place-items: center; box-sizing: border-box;
@@ -356,7 +356,7 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
 }
 .gen-ref:hover .gen-ref-at, .gen-ref:focus-within .gen-ref-at { opacity: 1; pointer-events: auto; }
 .gen-ref .gen-ref-at:hover { background: var(--ui-primary); color: #fff; }
-.gen-ref.ref-interactive:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gen-ref.ref-mention:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .gen-ref.ref-dragging { opacity: 0.4; cursor: grabbing; }
 .gen-ref.ref-drop-before { box-shadow: -3px 0 0 var(--accent); }
 .gen-ref.ref-drop-after { box-shadow: 3px 0 0 var(--accent); }
