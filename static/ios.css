@@ -343,6 +343,14 @@ button:has(> .oi, > .ico):not(:where(.cap-btn, .quick-card, .sp-cell, .gen-uploa
 .popmenu button.danger, button.danger { color: var(--err); }
 .popmenu-title { color: var(--dim); }
 
+/* 视频参考图：拖动排序，单击引用；拖放标记沿用系统蓝。 */
+.gen-ref.ref-interactive { cursor: grab; }
+.gen-ref.ref-interactive > img { pointer-events: none; }
+.gen-ref.ref-interactive:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gen-ref.ref-dragging { opacity: 0.4; cursor: grabbing; }
+.gen-ref.ref-drop-before { box-shadow: -3px 0 0 var(--accent); }
+.gen-ref.ref-drop-after { box-shadow: 3px 0 0 var(--accent); }
+
 /* 复用既有隐藏契约；:has() 的显示规则不能把关闭的操作重新显示。 */
 button[hidden], button.hidden, .ico[hidden] { display: none; }
 

@@ -2127,6 +2127,10 @@
 
   function videoRefsInPrompt(n) {
     const refs = refsOf(n);
+    if (Array.isArray(n.gen?.refOrder) && n.gen.refOrder.length) {
+      const order = new Map(n.gen.refOrder.map((id, i) => [id, i]));
+      return refs.sort((a, b) => (order.get(a.node.id) ?? Infinity) - (order.get(b.node.id) ?? Infinity));
+    }
     const prompt = String(n && n.gen && n.gen.prompt || '');
     const label = refLabelFn(n);
     const mentioned = refs.filter((ref) => prompt.includes(`@[${label(ref.node)}]`));
@@ -2223,9 +2227,97 @@
   document.addEventListener('wheel', hideReferencePreview, { passive: true });
   window.addEventListener('resize', hideReferencePreview);
 
+  let referenceDrag = null;
+  function clearReferenceDrag() {
+    document.querySelectorAll('.ref-dragging, .ref-drop-before, .ref-drop-after').forEach((el) =>
+      el.classList.remove('ref-dragging', 'ref-drop-before', 'ref-drop-after'));
+    referenceDrag = null;
+  }
+
+  function moveVideoReference(n, sourceId, targetId, after) {
+    if (sourceId === targetId) return;
+    const ids = videoRefsInPrompt(n).map((ref) => ref.node.id);
+    if (!ids.includes(sourceId) || !ids.includes(targetId)) return;
+    ids.splice(ids.indexOf(sourceId), 1);
+    ids.splice(ids.indexOf(targetId) + (after ? 1 : 0), 0, sourceId);
+    n.gen.refOrder = ids;
+    renderRefs(n); refreshVideoPreview(n);
+    const panel = document.querySelector(`.gen-panel[data-panel-for="${CSS.escape(n.id)}"]`);
+    panel?.querySelectorAll(CHIP_SEL).forEach((chip) => {
+      const index = refIndexOf(n, chip.dataset.name);
+      chip.title = `参考图：${chip.dataset.name}${index ? ` · 提交时写作「图${index}」` : ''}`;
+    });
+    queueSave(); commit();
+  }
+
+  function bindVideoReferenceThumbnail(item, n, src) {
+    let sides = null;
+    const editor = () => item.closest('.gen-panel')?.querySelector('.gen-prompt');
+    item.classList.add('ref-interactive');
+    item.tabIndex = 0; item.setAttribute('role', 'group');
+    item.setAttribute('aria-label', `引用图片：${refLabelFn(n)(src)}`);
+    item.setAttribute('aria-keyshortcuts', 'Enter Space Alt+ArrowLeft Alt+ArrowRight');
+    item.title += '\n拖动调整顺序 · 单击插入 @图片 · Alt+左右方向键排序';
+    item.draggable = true;
+    item.onpointerdown = (ev) => {
+      if (ev.target.closest('button')) return;
+      ev.stopPropagation();
+      const el = editor(); sides = el ? promptSides(el) : null;
+    };
+    item.onclick = (ev) => {
+      if (ev.target.closest('button')) return;
+      ev.stopPropagation();
+      const el = editor(); if (!el) return;
+      const { before, after } = sides || promptSides(el); sides = null;
+      n.gen.refOrder = videoRefsInPrompt(n).map((ref) => ref.node.id);
+      const token = `@[${refLabelFn(n)(src)}]`;
+      n.gen.extras = [...new Set([...(n.gen.extras || []), src.id])];
+      closeRefMenu();
+      fillPrompt(el, `${before}${token} ${after}`, n);
+      el.focus(); caretAfterToken(el, token, before.split(token).length - 1);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      refreshVideoPreview(n); queueSave(); commit();
+    };
+    item.onkeydown = (ev) => {
+      if (ev.target !== item) return;
+      if (ev.altKey && ['ArrowLeft', 'ArrowRight'].includes(ev.key)) {
+        ev.preventDefault(); ev.stopPropagation();
+        const refs = videoRefsInPrompt(n), index = refs.findIndex((ref) => ref.node.id === src.id);
+        const next = index + (ev.key === 'ArrowRight' ? 1 : -1);
+        if (!refs[next]) return;
+        moveVideoReference(n, src.id, refs[next].node.id, next > index);
+        document.querySelector(`[data-refs-for="${CSS.escape(n.id)}"] [data-source-id="${CSS.escape(src.id)}"]`)?.focus();
+      } else if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault(); ev.stopPropagation(); sides = null; item.click();
+      }
+    };
+    item.ondragstart = (ev) => {
+      ev.stopPropagation(); hideReferencePreview(); clearReferenceDrag();
+      referenceDrag = { owner: n.id, source: src.id };
+      ev.dataTransfer.setData('application/x-infisheet-reference', src.id);
+      ev.dataTransfer.effectAllowed = 'move'; item.classList.add('ref-dragging');
+    };
+    item.ondragover = (ev) => {
+      if (referenceDrag?.owner !== n.id || referenceDrag.source === src.id) return;
+      ev.preventDefault(); ev.stopPropagation(); ev.dataTransfer.dropEffect = 'move';
+      item.parentElement.querySelectorAll('.ref-drop-before, .ref-drop-after').forEach((el) =>
+        el.classList.remove('ref-drop-before', 'ref-drop-after'));
+      const rect = item.getBoundingClientRect();
+      item.classList.add(ev.clientX < rect.left + rect.width / 2 ? 'ref-drop-before' : 'ref-drop-after');
+    };
+    item.ondrop = (ev) => {
+      if (referenceDrag?.owner !== n.id) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const source = referenceDrag.source, rect = item.getBoundingClientRect();
+      clearReferenceDrag();
+      moveVideoReference(n, source, src.id, ev.clientX >= rect.left + rect.width / 2);
+    };
+    item.ondragend = clearReferenceDrag;
+  }
+
   function renderRefs(n) {
     hideReferencePreview();
-    const wrap = nodesEl.querySelector(`[data-refs-for="${CSS.escape(n.id)}"]`);
+    const wrap = (n.type === 'video' ? document : nodesEl).querySelector(`[data-refs-for="${CSS.escape(n.id)}"]`);
     if (!wrap) return;
     const refs = n.type === 'video' ? videoRefsInPrompt(n) : refsOf(n);
     const texts = state.links.filter((link) => link.to === n.id && link.toKey === 'in')
@@ -2258,6 +2350,7 @@
     refs.forEach((r, i) => {
       const item = document.createElement('div');
       item.className = `gen-ref via-${r.via}${i < cap ? ' primary' : ''}`;
+      item.dataset.sourceId = r.node.id;
       // 别写死「工作流只有一个图片插槽」：多图编辑器（Qwen 编辑流的 images.image_1..4）能吃好几张。
       // 到底用几张要看工作流，这里只交代顺序——第 N 张就是提示词里的「图N」。
       const why = i < cap
@@ -2267,6 +2360,7 @@
       // 多张时左下角标序号（对齐参考图里的 1 / 2），单张就不必了
       const num = refs.length > 1 ? `<span class="gen-ref-n">${i + 1}</span>` : '';
       item.innerHTML = `<img src="${esc(r.node.dataURL)}" alt="" draggable="false" />${num}<button class="gen-ref-x" title="取消这张参考图">✕</button>`;
+      if (n.type === 'video') bindVideoReferenceThumbnail(item, n, r.node);
       item.querySelector('.gen-ref-x').onclick = (ev) => {
         ev.stopPropagation();
         // 连线来的只摘掉「这一条」，别的一起端掉就太狠了
@@ -2282,7 +2376,7 @@
           const token = `@[${refLabelFn(n)(r.node)}]`;
           if (String(n.gen.prompt || '').includes(token)) {
             n.gen.prompt = n.gen.prompt.split(token).join('').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+$/, '');
-            const ed = nodesEl.querySelector(`.node[data-id="${CSS.escape(n.id)}"] .gen-prompt`);
+            const ed = wrap.closest('.gen-panel')?.querySelector('.gen-prompt');
             if (ed) { fillPrompt(ed, n.gen.prompt, n); ed.dispatchEvent(new Event('input', { bubbles: true })); }
           }
           queueSave(); renderRefs(n);
@@ -2427,10 +2521,10 @@
       .replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '').trimEnd();
   }
 
-  function caretAfterToken(el, token) {
+  function caretAfterToken(el, token, occurrence = 0) {
     const sel = window.getSelection();
     if (!sel) return;
-    const chip = [...el.querySelectorAll(CHIP_SEL)].find((c) => c.dataset.token === token);
+    const chip = [...el.querySelectorAll(CHIP_SEL)].filter((c) => c.dataset.token === token)[occurrence];
     const r = document.createRange();
     if (chip && chip.parentNode) {
       r.setStartAfter(chip);
@@ -4450,6 +4544,7 @@
 
   function videoReferenceOf(n, prompt) {
     if (n && n.gen && n.gen.reference) return n.gen.reference;
+    if (Array.isArray(n.gen?.refOrder) && n.gen.refOrder.length) return videoRefsInPrompt(n)[0]?.node.dataURL || '';
     const refs = refsOf(n).filter((item) => item.node && item.node.dataURL);
     const label = refLabelFn(n);
     const ref = prompt
@@ -11537,6 +11632,7 @@
       seedMode: n.gen.seedMode || 'random', seed: n.gen.seed == null ? null : n.gen.seed,
       ignoredTextRefs: n.gen.ignoredTextRefs || [],
       extras: n.gen.extras || [],   // @ 引用来的图（只存节点 id，图本身还是走 /api/view）
+      refOrder: n.type === 'video' && Array.isArray(n.gen.refOrder) ? n.gen.refOrder : undefined,
       // 风格只存指针 {cat,i,cn}，不存那句四百字的英文模板：模板在 static/styles/ 里，
       // 存副本的话改了风格库，老画布还按旧句子出图，对不上号
       style: n.type === 'video' ? undefined : (n.gen.style || null),
@@ -12746,6 +12842,9 @@
   stage.addEventListener('dragover', (ev) => { ev.preventDefault(); });
   stage.addEventListener('drop', async (ev) => {
     ev.preventDefault();
+    if (ev.dataTransfer?.types.includes('application/x-infisheet-reference')) {
+      clearReferenceDrag(); return;
+    }
     const assetKey = ev.dataTransfer?.getData('application/x-infisheet-asset');
     if (assetKey) {
       const item = assetPaneItems.find((it) => assetKeyOf(it) === assetKey);
