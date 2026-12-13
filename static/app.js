@@ -15761,6 +15761,7 @@
   let textFull = null;
   let presetPop = null;
   let textPresets = null;         // null = 还没拉过；数组 = 已加载
+  let textPresetsRevision = 0;    // 防止删除/保存之前发出的读取覆盖新列表。
 
   function textToolNode() {
     if (state.selected.size !== 1) return null;
@@ -16143,6 +16144,7 @@
   // 存服务端 data/prompt-presets.json：换浏览器、换项目、换机器都还在。
   // 一条预设同时存纯文本和 html —— 标题 / 列表 / 加粗那些排版插回去不能丢。
   async function presetsApi(payload) {
+    textPresetsRevision += 1;
     try {
       const r = await fetch('/api/prompts', {
         method: 'POST',
@@ -16151,6 +16153,7 @@
       });
       const j = await r.json();
       if (!r.ok || j.ok === false) { flash(j.error || '预设操作失败'); return null; }
+      textPresetsRevision += 1;
       textPresets = j.items || [];
       return j;
     } catch {
@@ -16161,10 +16164,11 @@
 
   async function loadPresets(force) {
     if (textPresets && !force) return textPresets;
+    const revision = textPresetsRevision;
     try {
       const j = await (await fetch('/api/prompts')).json();
-      textPresets = j.items || [];
-    } catch { textPresets = []; }
+      if (revision === textPresetsRevision) textPresets = j.items || [];
+    } catch { if (revision === textPresetsRevision) textPresets = []; }
     return textPresets;
   }
 

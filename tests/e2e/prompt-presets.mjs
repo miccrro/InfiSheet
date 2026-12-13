@@ -50,9 +50,27 @@ try {
   await open();
   await page.waitFor(`[...document.querySelectorAll('.tpp-name')].some(e=>e.textContent==='我的常用修改')`);
   await apply('我的常用修改', true); assert.equal(await text(), inserted);
+  // 固定触发「打开时的旧读取晚于删除返回」，避免平台快慢掩盖列表竞争。
+  await page.evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = async (url, init) => {
+      const response = await original(url, init);
+      if (String(url) !== '/api/prompts' || init?.method === 'POST') return response;
+      const snapshot = await response.json();
+      return new Promise(resolve => {
+        window.releasePresetRead = () => resolve(new Response(JSON.stringify(snapshot),
+          { headers: { 'Content-Type': 'application/json' } }));
+      });
+    };
+  })()`);
   await open();
+  await page.waitFor('window.releasePresetRead');
   await page.evaluate(`window.confirm=()=>true;document.querySelector('.tpp-del').click()`);
   await page.waitFor(`document.querySelectorAll('.tpp-item').length===4`);
+  await page.evaluate('window.releasePresetRead()');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await page.evaluate(`document.querySelectorAll('.tpp-item').length`), 4,
+    '删除后的旧读取不能把预设重新显示出来');
   assert.deepEqual((await (await fetch(server.base + 'api/prompts')).json()).items, []);
   assert.deepEqual(page.errors.filter(e => e.kind === 'exception'), []);
   console.log('PASS prompt presets: builtins, replace, caret insertion, custom save/reload/delete and bounded popup');
