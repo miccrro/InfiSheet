@@ -28,11 +28,14 @@ assert.throws(() => build({}, { horizontal: 0, vertical: 0, zoom: 50 }, 'ref.png
 assert.throws(() => build(fixture, { horizontal: 0, vertical: 0, zoom: 50 }, '', 1), /参考图/);
 const submitStart = source.indexOf('      const angleSeed = g.multiAngle');
 const submitEnd = source.indexOf('      g.job.poll = pollPrompt(', submitStart);
+const regionContext = { window: {} };
+vm.runInNewContext(fs.readFileSync(new URL('../../static/regions.js', import.meta.url), 'utf8'), regionContext);
 const submission = {
+  window: regionContext.window,
   graph: fixture, a: { slots: [{ kind: 'seed', key: 'sampler.seed' }] },
   g: { multiAngle: { horizontal: 315, vertical: 30, zoom: 50 }, batch: 1, job: {}, wf: 'lib:228-2511多角度' },
   n: {}, use: [{ name: 'ref.png' }], picked: [{}], dims: { width: 768, height: 1024 }, prompt: '多角度', rawPrompt: '多角度',
-  wfNow: { category: 'upscale' }, bake: null, cropRect: null, styleEntry: null,
+  wfNow: { category: 'upscale' }, bake: null, cropRect: null, regionalMask: null, styleEntry: null,
   buildMultiAngleGraph: build, planSeed: () => ({ value: 42, fixed: false }),
   postJson: async () => ({ ok: true, prompt_id: 'accepted-job' }), canceled: () => false,
   queueSave: () => {}, patchJob: () => {}, refreshGenPanel: () => {}, resetProgress: () => {}, wfLabel: () => '多角度',

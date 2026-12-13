@@ -11,6 +11,7 @@
   const linksEl = $('#links');
   const STORE_KEY = 'infisheet-v2';
   const MEDIA_NODE_SCALE = 0.7;
+  const DEFAULT_NODE_WIDTH = 620;
 
   const state = {
     nodes: [],
@@ -120,10 +121,10 @@
   // 撤销 / 重做常驻在底栏：栈见底就置灰，不隐藏——藏起来用户会以为功能没了。
   // DOM 还没就绪时（commit 在首屏就可能在跑）静默跳过，别为了一颗按钮的灰态抛错。
   function syncUndoBtns() {
-    const u = document.querySelector('#bar [data-act="undo"]');
-    const r = document.querySelector('#bar [data-act="redo"]');
-    if (u) u.disabled = undoStack.idx <= 0;
-    if (r) r.disabled = undoStack.idx >= undoStack.stack.length - 1;
+    document.querySelectorAll('#bar [data-act="undo"], .sm-bar [data-act="undo"]')
+      .forEach((button) => { button.disabled = undoStack.idx <= 0; });
+    document.querySelectorAll('#bar [data-act="redo"], .sm-bar [data-act="redo"]')
+      .forEach((button) => { button.disabled = undoStack.idx >= undoStack.stack.length - 1; });
   }
 
   /* ---------------- 复制 / 粘贴节点 ---------------- */
@@ -416,15 +417,14 @@
   }
 
   function nodeWidth(n) {
+    if (n?.type === 'image' && !n.dataURL) return DEFAULT_NODE_WIDTH;
     if (n && ((n.type === 'image' && !n.plain) || n.type === 'video' || n.generationMode === 'text')) {
-      const hasMedia = n.type === 'image' ? n.dataURL : n.type === 'video'
-        && ((n.artifacts || []).some((item) => item.kind === 'video') || n.gen?.reference);
-      return hasMedia && n.w ? n.w : 640;
+      return n.w || DEFAULT_NODE_WIDTH;
     }
     if (n && n.w) return n.w;
     if (n && n.type === 'wf') return 360;
-    if (n && n.type === 'image') return 640;
-    if (n && n.type === 'text') return 640;
+    if (n && n.type === 'image') return DEFAULT_NODE_WIDTH;
+    if (n && n.type === 'text') return DEFAULT_NODE_WIDTH;
     if (n && n.type === 'out') return 300;
     return 280;
   }
@@ -532,7 +532,7 @@
     const body = document.createElement('div');
     body.className = 'node-body';
     card.appendChild(body);
-    if (n.type === 'video') el.style.width = `${nodeWidth(n)}px`;
+    if (n.type === 'video' || n.type === 'text') el.style.width = `${nodeWidth(n)}px`;
     else if (n.w) el.style.width = `${n.w}px`;
 
     // 图片节点不再支持拖拽缩放：尺寸固定，避免缩放手柄和连线/面板抢事件
@@ -593,8 +593,7 @@
         } else {
           const empty = ta.classList.contains('is-empty');
           if (empty) {
-            // 图片预览区固定 360px。直接设定整数高度，避免 scrollHeight 已含内边距后又被重复计入。
-            ta.style.height = '360px';
+            ta.style.height = `${nodeWidth(n) * 9 / 16}px`;
           } else {
             ta.style.height = 'auto';
             ta.style.height = `${Math.min(420, Math.max(0, Math.round(ta.scrollHeight + 2)))}px`;
@@ -974,7 +973,7 @@
         preview.classList.add('has-media-size');
         preview.style.height = `${n.h}px`;
         preview.style.aspectRatio = `${n.w} / ${n.h}`;
-      } else preview.style.height = '360px';
+      } else preview.style.height = `${n.type === 'text' && n.h ? n.h : nodeWidth(n) * 9 / 16}px`;
     }
     const surface = document.createElement('div');
     surface.className = 'generation-editor';
@@ -1116,7 +1115,7 @@
   function applyNodeSize(n, el0) {
     const el = el0 || nodesEl.querySelector(`.node[data-id="${CSS.escape(n.id)}"]`);
     if (!el) return;
-    if (n.type === 'video') el.style.width = `${nodeWidth(n)}px`;
+    if (n.type === 'video' || n.type === 'text') el.style.width = `${nodeWidth(n)}px`;
     else if (n.w) el.style.width = `${n.w}px`;
     const thumb = el.querySelector('.thumb');
     if (thumb && n.h) thumb.style.height = `${n.h}px`;
@@ -1332,6 +1331,7 @@
         label: it.title || it.name,
         icon: it.icon || '',
         image: !!it.takes_image,
+        capabilityVersion: `${it.saved_at || ''}:${it.nodes || 0}`,
         // 遮罩能力由服务端扫图给出，不看名字：
         // alphaMask = 有节点在消费 LoadImage 的 MASK 输出 → 烘 alpha 整张送（原生遮罩）；
         // image     = 只吃图不吃遮罩 → 走裁切局部重绘（裁出涂的范围单独跑，出图贴回原位）
@@ -1363,6 +1363,31 @@
 
   function imageWorkflowOptions() {
     return wfOptions().filter((o) => o.category !== 'video' && !(o.kinds || []).includes('video'));
+  }
+
+  const smartWorkflowCaps = new Map();
+  const smartWorkflowProbes = new Map();
+  function smartWorkflowOptions(n) {
+    return imageWorkflowOptions().filter((o) => o.image
+      && (smartDocOf(n)?.regionBoxes?.length ? smartWorkflowCaps.get(o.id)?.regions : !smartWorkflowCaps.get(o.id)?.regions));
+  }
+  async function syncSmartWorkflowMenu(n) {
+    const doc = smartDocOf(n);
+    if (!doc) return;
+    const button = document.querySelector(`[data-panel-for="${CSS.escape(n.id)}"] .wfsel .gm-btn`);
+    if (button) { button.disabled = true; button.title = '正在筛选可用工作流…'; }
+    await Promise.allSettled(imageWorkflowOptions().filter((o) => o.image).map(async (o) => {
+      if (smartWorkflowCaps.get(o.id)?.version === o.capabilityVersion) return;
+      const key = `${o.id}:${o.capabilityVersion}`;
+      if (!smartWorkflowProbes.has(key)) smartWorkflowProbes.set(key, (async () => {
+        const graph = await loadGraphById(o.id);
+        if (graph) smartWorkflowCaps.set(o.id, { version: o.capabilityVersion,
+          regions: Object.values(graph).some((node) => node.class_type === 'CreateBoundingBoxes') });
+      })().finally(() => smartWorkflowProbes.delete(key)));
+      await smartWorkflowProbes.get(key);
+    }));
+    if (button) button.disabled = false;
+    if (smartDocOf(n) === doc) paintWfChip(n);
   }
 
   // 按用途找**同类**工作流。need 可以是类别，也可以是按优先级排的数组。
@@ -1795,6 +1820,11 @@
   // 残留文本决定——「加载工作流会出现数据残留」，这是最要命的那个。
   // 落点只能从 KSampler.positive 往回找：链上最上游的「内容型字面量文本」才是人写的那句话。
   function promptPlan(g, slots) {
+    // 区域布局由工作流组装成结构化提示词，面板文字只更新整体描述。
+    if (Object.values(g || {}).some((n) => n.class_type === 'CreateBoundingBoxes')) {
+      const builder = Object.entries(g).find(([, n]) => n.class_type === 'BuildJsonPromptIdeogram');
+      if (builder) return { target: { key: `${builder[0]}.high_level_description`, node: builder[0], input: 'high_level_description', node_title: builder[1]._meta?.title || '整体描述' }, corrected: false };
+    }
     // 拼接器的填充位 / 分隔符：名字就不像人话，永远不当落点
     const JOIN_PARAM = /^(input|inputs|separator|delimiter|sep|prefix|suffix|filter_\w+|\w+_sep)$/i;
     // 系统提示 / 扩写模板：属于工作流的机关，不该被用户那句话顶掉
@@ -1893,7 +1923,7 @@
       if (out[nid] && out[nid].inputs) out[nid].inputs[input] = value;
     };
     const plan = promptPlan(out, slots);
-    if (plan.target) setVal(plan.target.key, prompt);
+    if (plan.target && prompt.trim()) setVal(plan.target.key, prompt);
     // 负面词保持工作流原样：以前用「第二个 text 插槽」兜，排序一抖就把正向文案写进负面词，
     // 而且那句 setVal(..., value || '') 还会把 analyze 时的快照值回写一遍（残留数据的另一条来路）。
     // 种子全写同一个值：一个工作流里常有 seed 与 noise_seed 两处（采样器 + 二次采样），
@@ -1938,6 +1968,7 @@
     }
     (slots || []).forEach((x) => {
       if (x.kind !== 'number') return;   // seed 上面已经统一写过，这里只管宽高与张数
+      if (x.class_type === 'CreateBoundingBoxes') return; // 区域坐标使用编辑时的画布尺寸。
       const name = String(x.input).toLowerCase();
       if (name.includes('width')) { if (!sized) setVal(x.key, dims.width); }
       else if (name.includes('height')) { if (!sized) setVal(x.key, dims.height); }
@@ -2356,7 +2387,7 @@
       label.className = 'gen-ref-tag'; label.textContent = '文本';
       const remove = document.createElement('button');
       remove.className = 'gen-ref-x'; remove.type = 'button';
-      remove.title = '断开这个文本节点'; remove.textContent = '✕';
+      remove.title = '断开这个文本节点'; remove.innerHTML = icon('close');
       remove.onclick = (ev) => { ev.stopPropagation(); removeLinkById(link.id); };
       item.append(preview, label, remove); wrap.appendChild(item);
     });
@@ -2374,7 +2405,7 @@
       item.title = `${i + 1}. ${r.node.title || '图片'}（${REF_VIA_LABEL[r.via]}）${why}`;
       // 多张时左下角标序号（对齐参考图里的 1 / 2），单张就不必了
       const num = refs.length > 1 ? `<span class="gen-ref-n">${i + 1}</span>` : '';
-      item.innerHTML = `<img src="${esc(r.node.dataURL)}" alt="" draggable="false" />${num}<button class="gen-ref-x" title="取消这张参考图">✕</button>`;
+      item.innerHTML = `<img src="${esc(r.node.dataURL)}" alt="" draggable="false" />${num}<button class="gen-ref-x" title="取消这张参考图">${icon('close')}</button>`;
       if (n.type === 'video') bindVideoReferenceThumbnail(item, n, r.node);
       else bindReferenceMention(item, n, r.node);
       item.querySelector('.gen-ref-x').onclick = (ev) => {
@@ -2412,7 +2443,7 @@
       item.title = `已套用风格：${styleRef.cn}（点一下换风格）`;
       item.innerHTML = `<img src="${esc(styleThumbByRef(styleRef))}" alt="" draggable="false" />
         <span class="gen-ref-tag">风格</span>
-        <button class="gen-ref-x" title="取消风格">✕</button>`;
+        <button class="gen-ref-x" title="取消风格">${icon('close')}</button>`;
       // 点格子 = 换个风格（锚在同一行那颗风格按钮上，省得再算位置）
       item.onclick = () => {
         const chip = document.querySelector(`[data-panel-for="${CSS.escape(n.id)}"] .gen-style`);
@@ -3721,11 +3752,15 @@
       () => openCanvasMaterialMenu(materialChip, n), '选择画布上的图片');
     materialChip.classList.add('gen-material');
     mkChip('清空', ICON.clear, () => {
-      g.prompt = '';
+      if (!(panel._regionIndex >= 0)) g.prompt = '';
       const ta = panel.querySelector('.gen-prompt');
       if (ta) { fillPrompt(ta, '', n); ta.dispatchEvent(new Event('input', { bubbles: true })); }
       queueSave(); commit();
     }, '清空下面的提示词');
+    const presetChip = mkChip('预设', icon('book'), () => {
+      openGenPresets(n, presetChip, panel.querySelector('.gen-prompt'));
+    }, '文本预设：选择模板或保存当前提示词');
+    presetChip.classList.add('gen-preset');
     // 风格：放在「清空」后面（对齐参考图里那一格）。选了就把 Style 模板拼到提示词前面，
     // 按钮直接显示中文风格名，一眼能看出这张图带着什么风格在跑。
     const styleBtn = mkChip('风格', ICON.palette, () => openStyleMenu(styleBtn, n), '给这次生成套一个风格');
@@ -3784,6 +3819,10 @@
       ta.classList.toggle('is-empty', empty);
     };
     const absorb = () => {
+      if (panel._regionEditor && panel._regionIndex >= 0) {
+        panel._regionEditor.setDescription(promptText(ta));
+        syncPromptOverflow(); return;
+      }
       g.prompt = promptText(ta);
       if (outpaintOn(n)) delete g.opPromptSet;
       // 把胶囊删掉 = 取消这张参考图：缩略图要跟着消失，别留一张「看不见的参考图」
@@ -3800,7 +3839,7 @@
     };
     ta.oninput = () => {
       absorb();
-      detectAtMention(ta, n);      // 输入 @ 时弹出画布图片列表
+      if (!(panel._regionIndex >= 0)) detectAtMention(ta, n); // 区域描述独立保存，不改全局参考图。
     };
     ta.onkeydown = (ev) => {
       if (outpaintOn(n) && ev.key === 'Enter' && !ev.shiftKey) {
@@ -3900,7 +3939,7 @@
       // 第 4 项是图标：菜单里不画（一行字已经够长），但芯片要跟着换
       () => {
         const dedicated = new Set([state.inferenceWorkflow, state.expansionWorkflow].filter(Boolean));
-        return imageWorkflowOptions()
+        return (smartOn(n) ? smartWorkflowOptions(n) : imageWorkflowOptions())
           .filter((o) => !dedicated.has(o.id) || o.id === g.wf)
           .map((o) => [o.id, o.label, o.label, o.icon]);
       },
@@ -4059,6 +4098,15 @@
   }
 
   function refreshGenPanel(n) {
+    // 智能编辑借用原节点显示进度，结束后还原它的生成参数。
+    const task = n.gen?.smartTask;
+    if (task && !n.gen.busy && !n.gen.jobReuse) {
+      delete n.gen.smartTask;
+      for (const [key, value] of Object.entries(task.restore)) {
+        if (value === undefined) delete n.gen[key]; else n.gen[key] = value;
+      }
+      rerenderNode(n.id, true); queueSave();
+    }
     const el = document.querySelector(`[data-panel-for="${CSS.escape(n.id)}"]`);
     if (!el) return;
     syncStatus(n);
@@ -4155,8 +4203,8 @@
     const srcURL = bake ? bake.url : n.dataURL;
     // 提示词：所有上游文本节点（链式 + 直连）按顺序拼起来，面板里写的那段接在最后。
     // 面板不再「有上游就整个作废」——那样在面板里补一句永远不生效，用户只会觉得白写了。
-    const segs = promptSegmentsOf(n).map((s) => s.text);
-    const panelPrompt = String(g.prompt || '').trim();
+    const segs = g.smartTask ? [] : promptSegmentsOf(n).map((s) => s.text);
+    const panelPrompt = String(g.smartTask ? g.smartTask.prompt : g.prompt || '').trim();
     const rawPrompt = [...segs, panelPrompt].filter(Boolean).join('\n\n');
     // 风格：把模板套在提示词外层（Style: … Subject: 你的词）。这里必须 await ——
     // 风格提示词不在节点上、而是要按需从 styles/ 读，读不到就照常生成（不能因为风格库挂了就不出图）。
@@ -4168,7 +4216,13 @@
     }
     const promptText = styleEntry ? applyStylePrompt(rawPrompt, styleEntry) : rawPrompt;
     // 只选了风格、没写提示词也能出图（模板本身就是完整的提示词）
-    if (!promptText.trim()) { flash('先写提示词：面板里写，或连一个文本节点过来'); bail(); return; }
+    const regionConditions = g.smartTask && !g.smartRegional ? undefined : g.regionConditions?.[g.wf];
+    const regionalMask = g.smartRegional && regionConditions && g.regionDimensions ? {
+      w: g.regionDimensions.w, h: g.regionDimensions.h, clipInside: true,
+      strokes: Object.values(regionConditions).flatMap((value) => (value?.__value__ || value || [])
+        .map((box) => ({ tool: 'rect', rect: [box.x, box.y, box.width, box.height] }))),
+    } : null;
+    if (!promptText.trim() && !regionConditions) { flash('先写提示词：面板里写，或连一个文本节点过来'); bail(); return; }
     // 参考图全上传（能传几张算几张）。以前只传第一张：用户 @ 了两张，第二张根本进不去，
     // 提示词里还留着指代——「@ 的图识别不准」有一半是这里。
     const refs = refsOf(n);
@@ -4201,7 +4255,7 @@
     // 第二条是为了「换个工作流就得重涂一遍」这件事不再发生——以前这种流一涂遮罩就被
     // 静默换成 Krea2 局部重绘，用户看到的就是「我选的流一点生成就跳走」。
     // 遮罩文档跟着**源图**走：扩图时是「平移过的旧笔画 + 四条新带子」，不是节点上那份
-    const mdoc = bake ? bake.doc : maskDocOf(n);
+    const mdoc = bake ? bake.doc : g.smartTask ? g.smartTask.mask : maskDocOf(n);
     const needMask = !!(mdoc && mdoc.strokes.length && srcURL);
     if (!reconcileWorkflow(n, needMask)) { bail(); return; }
     const wfNow = wfOptions().find((o) => o.id === g.wf);
@@ -4247,9 +4301,10 @@
     // 普通图生图 / 高清：没有上游连线时才自动使用当前节点的图。文生图不上传它；
     // 遮罩、扩图已在上面准备了对应的工作图，不能再送一张普通原图覆盖它。
     if (!needMask && !bake && srcURL && wfNow && wfNow.image && wfNow.category !== 'txt2img'
-      && !state.links.some((link) => link.to === n.id && link.toKey === 'in')) {
+      && (g.smartTask || !state.links.some((link) => link.to === n.id && link.toKey === 'in'))) {
       try {
-        const name = await (wfNow.category === 'upscale' ? ensureUploaded(n) : ensureRefUploaded(n));
+        const input = g.smartTask ? { ...n, masks: undefined } : n;
+        const name = await (wfNow.category === 'upscale' ? ensureUploaded(input) : ensureRefUploaded(input));
         if (canceled()) return;
         if (name) picked.unshift({ node: n, name, label: labelOf(n) });
       } catch (err) {
@@ -4269,6 +4324,8 @@
       const graph = await loadGraphById(g.wf);
       if (canceled()) return;
       if (!graph) throw new Error('工作流为空');
+      window.RegionConditions.apply(graph, regionConditions, g.regionDimensions);
+      if (g.smartRegional && regionConditions) window.RegionConditions.prepareSmart(graph);
       stage = '分析工作流';
       const a = await postJson('/api/analyze', { graph });
       if (canceled()) return;
@@ -4290,12 +4347,22 @@
       const cap = refCapacity(a);
       const globalRef = refs.find((ref) => ref.via === 'storyboard');
       if (globalRef && !cap) throw new Error('当前工作流没有图片输入，无法使用全局参考图，请选择图生图或图像编辑工作流');
-      const orderedRefs = globalRef
+      const orderedRefs = globalRef && !g.smartTask
         ? [...picked.filter((ref) => ref.node.id === globalRef.node.id), ...picked.filter((ref) => ref.node.id !== globalRef.node.id)]
         : picked;
       const use = cap > 0 ? orderedRefs.slice(0, cap) : [];
       let prompt = refMarks(promptText, use);   // @[甲] → 图1，和送进去的顺序一一对应
-      if (!prompt) throw new Error('提示词里只有 @ 引用，没有文字');
+      if (g.smartRegional) {
+        for (const node of Object.values(graph)) {
+          if (node.class_type !== 'CreateBoundingBoxes') continue;
+          const value = node.inputs.editor_state;
+          for (const box of (Array.isArray(value) ? value : value?.__value__ || [])) {
+            if (box.metadata?.desc) box.metadata.desc = refMarks(box.metadata.desc, use);
+          }
+        }
+      }
+      if (bake) prompt = `${OP_PROMPT}\n扩展区域是待补全的空白，不要保留空白、黑边、灰色蒙层或明暗分界。\n${prompt}`;
+      if (!prompt && !regionConditions) throw new Error('提示词里只有 @ 引用，没有文字');
       if (g.smartHint) prompt = `${prompt}\n【位置参考】${g.smartHint}`;
       stage = '构建参数';
       const angleSeed = g.multiAngle ? planSeed({ mode: g.seedMode, value: g.seed }) : null;
@@ -4308,11 +4375,15 @@
         : buildGenGraph(graph, a.slots, dims, Number(g.batch) || 1, prompt, use.map((x) => x.name),
           { mode: g.seedMode, value: g.seed }, a.autogrow);
       if (wfNow?.category === 'upscale' && !g.multiAngle) built.graph = bypassUpscaleResize(built.graph);
+      window.RegionConditions.syncLoops(built.graph, true);
       // 结果节点继承的参数在**提交这一刻**定格：扩图会在提交成功后把边框收起、尺寸档还回去，
       // 等结果回来再读 g.size，新节点继承到的就是原图那套尺寸了。
       const inheritSnap = {
         prompt: rawPrompt || '',                    // 面板 / 文本节点里的原文（含 @[名字]），不是套了风格模板的那段
         wf: g.wf || '',
+        regionConditions: g.regionConditions ? structuredClone(g.regionConditions) : undefined,
+        regionDimensions: g.regionDimensions,
+        smartRegional: g.smartRegional,
         style: styleEntry && g.style ? { ...g.style } : null,
         seed: built.seed ? built.seed.value : null,
         aspect: g.aspect, aspectAuto: !!g.aspectAuto,
@@ -4378,7 +4449,7 @@
       // 风格：拼进提示词的英文模板在画布上是看不见的，不说一句用户会以为「我明明选了风格」
       const styleNote = styleEntry ? ` · 风格 ${(g.style && g.style.cn) || styleEntry.name_cn || ''}` : '';
       // 裁切重绘：状态栏里的宽高是**裁剪框**的尺寸，不点明的话用户会以为出图变小了
-      const maskNote = cropRect ? ' · 裁切重绘（贴回原位）' : '';
+      const maskNote = cropRect ? ' · 裁切重绘（贴回原位）' : regionalMask && !needMask ? ' · 区域编辑（框外保留原图）' : '';
       g.pid = res.prompt_id;
       const displayDims = g.multiAngle ? '跟随参考图' : `${dims.width}×${dims.height}`;
       g.status = `排队中 · ${displayDims}${batchNote}${seedNote}${refNote}${pruneNote}${promptNote}${sizeNote}${styleNote}${maskNote}`;
@@ -4445,15 +4516,22 @@
           runsOf(n);
           // 空节点和一次性编辑节点由结果直接填入；原图仍在源节点。
           const smartReplace = !!g.smartReplace;
-          const replaceInPlace = smartReplace || !!g.replaceOnComplete || state.storyboard.includes(n);
+          const replaceInPlace = !g.smartTask && (smartReplace || !!g.replaceOnComplete || state.storyboard.includes(n));
           const hadImage = !!n.dataURL && !replaceInPlace;
           let batchItems = imgs.map((x) => ({ url: artifactURL(x), filename: x.filename, subfolder: x.subfolder, type: x.type }));
           // 裁切重绘：模型出的是「那一小块」，得贴回原图原位才是一张完整的图。
           // 贴回失败时不能把局部图当整图交付，也不能报「已贴回原位」。
-          if (cropRect) {
+          if (cropRect || (regionalMask && !needMask)) {
             try {
+              let rect = cropRect;
+              let mask = mdoc;
+              if (!rect) {
+                const base = await loadImageEl(srcURL);
+                rect = { x: 0, y: 0, w: base.naturalWidth, h: base.naturalHeight };
+                mask = regionalMask;
+              }
               batchItems = await Promise.all(batchItems.map(
-                (it) => storeStitched(n, it, cropRect, mdoc, srcURL)));
+                (it) => storeStitched(n, it, rect, mask, srcURL)));
             } catch (err) {
               clearProgress(n);
               setGenError(n, err, '贴回原图');
@@ -4509,7 +4587,7 @@
           // 自动存一份进资产库（时间+序号命名）。放在 pushRun 之后、状态文案之前：
           // 不 await，出图该立刻显示，存库慢不该拖着界面；失败也只是没存下，不影响这次生成。
           autoImportAssets(batchItems);
-          g.status = `完成 · ${secs}s · ${imgs.length} 张${cropRect ? ' · 已贴回原位' : ''}`;
+          g.status = `完成 · ${secs}s · ${imgs.length} 张${regionalMask && !needMask ? ' · 框外已保留原图' : cropRect ? ' · 已贴回原位' : ''}`;
           // 面板上选了 4 张、图里只回来 1 张：这不是"多图生成坏了"，而是**图提交上去了、
           // 工作流自己把批量抹平了**（二次采样链、ImageBatch、单张后处理之类）。不吭声的话
           // 用户只会反复重试；说清楚，才知道该去改工作流还是改面板。
@@ -4951,7 +5029,7 @@
       const source = uploadedVideoReference(n);
       const remove = document.createElement('button');
       remove.type = 'button'; remove.className = 'gen-ref-x';
-      remove.textContent = '✕'; remove.title = '取消这张参考图';
+      remove.innerHTML = icon('close'); remove.title = '取消这张参考图';
       remove.onclick = (ev) => {
         ev.stopPropagation();
         const token = `@[${refLabelFn(n)(source)}]`;
@@ -8553,7 +8631,7 @@
       if (sec) sec.scrollIntoView({ block: 'center' });
     }
   }
-  function openSlotSheet(n) {
+  function openSlotSheet(n, onRegionChange) {
     if (!n) return;
     closeSlotSheet();
     slotSheetNode = n.id;
@@ -8576,6 +8654,12 @@
     body.className = 'slot-body';
     const linked = new Set(state.links.filter((l) => l.to === n.id).map((l) => l.toKey));
     const slots = n.slots || [];
+    // 老画布保存的插槽列表也能打开区域编辑，不必重新导入工作流。
+    for (const [id, node] of Object.entries(n.graph || {})) {
+      if (node.class_type !== 'CreateBoundingBoxes') continue;
+      const key = `${id}.editor_state`;
+      if (!slots.some((s) => s.key === key)) slots.push({ key, node: id, input: 'editor_state', kind: 'regions', node_title: node._meta?.title || '区域条件', value: node.inputs.editor_state });
+    }
     const groups = [
       ['输入（可连线）', slots.filter((s) => s.kind === 'text' || s.kind === 'image')],
       ['参数', slots.filter((s) => s.kind !== 'text' && s.kind !== 'image')],
@@ -8587,7 +8671,7 @@
       h.className = 'slot-group';
       h.textContent = label;
       body.appendChild(h);
-      list.forEach((s) => body.appendChild(buildSlot(n, s, linked.has(s.key))));
+      list.forEach((s) => body.appendChild(buildSlot(n, s, linked.has(s.key), onRegionChange)));
     });
     // 动态图片组补出来的插槽（图里没有对应的 LoadImage）：不在 slots 里，单列一组。
     // 只交代「已经连了哪一格」并给一个断开入口——否则连上之后就找不到地方摘了。
@@ -8675,7 +8759,7 @@
     return wrap;
   }
 
-  function buildSlot(n, slot, linked) {
+  function buildSlot(n, slot, linked, onRegionChange) {
     const row = document.createElement('div');
     row.className = `slot${linked ? ' linked' : ''}${slot.kind === 'text' ? ' wide' : ''}`;
 
@@ -8688,7 +8772,13 @@
     if (mark) mark.onclick = () => { removeLink(n.id, slot.key); if (slotSheetNode === n.id) openSlotSheet(getNode(n.id)); };
     row.appendChild(lab);
 
-    if (slot.kind === 'text') {
+    if (slot.kind === 'regions') {
+      row.classList.add('wide');
+      const background = n.graph?.[slot.node]?.inputs?.background;
+      const link = Array.isArray(background) && state.links.find((l) => l.to === n.id && l.toKey === `${background[0]}.image`);
+      const preview = n.regionPreview || (link && getNode(link.from)?.dataURL);
+      row.appendChild(window.RegionConditions.editor(n, slot, () => { onRegionChange?.(); queueSave(); commit(); }, preview));
+    } else if (slot.kind === 'text') {
       const ta = document.createElement('textarea');
       if (linked) {
         ta.value = '';
@@ -9298,19 +9388,7 @@
     const gapX = 96, gapY = 64;
     const left = Math.round(Math.min(...nodes.map((n) => n.x)));
     const top = Math.round(Math.min(...nodes.map((n) => n.y)));
-    const columns = new Map();
-    connected.forEach((n) => {
-      const level = rank.get(n.id);
-      if (!columns.has(level)) columns.set(level, []);
-      columns.get(level).push(n);
-    });
-    const columnX = new Map();
     let x = left;
-    [...columns.keys()].sort((a, b) => a - b).forEach((level) => {
-      const column = columns.get(level);
-      columnX.set(level, x);
-      x += Math.max(...column.map((n) => Math.ceil(n.w))) + gapX;
-    });
     const components = [];
     const unseen = new Set(connected.map((n) => n.id));
     connected.forEach((root) => {
@@ -9323,9 +9401,11 @@
       }
       components.push(ids.map((id) => byId.get(id)));
     });
+    components.sort((a, b) => a.map(n => n.id).sort()[0].localeCompare(b.map(n => n.id).sort()[0]));
     const inputY = (n) => n.inY ?? n.h / 2;
     const outputY = (n) => n.outY ?? n.h / 2;
     const positions = new Map();
+    const blocks = [];
     let bottom = top;
     components.forEach((component, componentIndex) => {
       const layers = new Map();
@@ -9337,10 +9417,21 @@
       const levels = [...layers.keys()].sort((a, b) => a - b);
       const order = new Map(component.slice().sort((a, b) => a.id.localeCompare(b.id)).map((n, i) => [n.id, i]));
       const step = Math.max(...component.map((n) => n.h)) + gapY;
-      levels.forEach((level) => layers.get(level).sort((a, b) => order.get(a.id) - order.get(b.id)).forEach((n, i) => {
-        positions.set(n.id, { x: columnX.get(level), y: i * step - inputY(n) });
-      }));
-      const placeColumn = (column, backwards) => {
+      const lanes = new Map();
+      let levelX = left;
+      levels.forEach((level) => {
+        const column = layers.get(level).sort((a, b) => order.get(a.id) - order.get(b.id));
+        const width = Math.max(...column.map(n => Math.ceil(n.w)));
+        const height = column.reduce((sum, n) => sum + n.h, 0) / column.length;
+        const count = column.length > 4 ? Math.max(2, Math.round(Math.sqrt(column.length * height * 1.6 / width))) : 1;
+        const rows = Math.ceil(column.length / count);
+        column.forEach((n, i) => {
+          const lane = Math.floor(i / rows); lanes.set(n.id, lane);
+          positions.set(n.id, { x: levelX + lane * (width + gapX), y: (i % rows) * step - inputY(n) });
+        });
+        levelX += count * (width + gapX);
+      });
+      const placeLane = (column, backwards) => {
         const desired = new Map(column.map((n) => {
           const adjacent = [...(backwards ? outgoing : incoming).get(n.id)].filter((id) =>
             backwards ? rank.get(id) > rank.get(n.id) : rank.get(id) < rank.get(n.id));
@@ -9360,6 +9451,15 @@
         // 消除重叠后整列居中，分支围绕父节点展开，不把所有目标都推到下方。
         const shift = column.reduce((sum, n) => sum + desired.get(n.id) - positions.get(n.id).y, 0) / column.length;
         column.forEach((n) => { positions.get(n.id).y += shift; });
+      };
+      const placeColumn = (column, backwards) => {
+        const groups = new Map();
+        column.forEach(n => {
+          const lane = lanes.get(n.id);
+          if (!groups.has(lane)) groups.set(lane, []);
+          groups.get(lane).push(n);
+        });
+        groups.forEach(group => placeLane(group, backwards));
       };
       for (let pass = 0; pass < 2; pass++) {
         levels.forEach((level) => placeColumn(layers.get(level), false));
@@ -9411,7 +9511,32 @@
       const rowTop = bottom + (componentIndex ? gapY : 0);
       component.forEach((n) => { positions.get(n.id).y = Math.round(positions.get(n.id).y - minY + rowTop); });
       bottom = Math.max(...component.map((n) => positions.get(n.id).y + Math.ceil(n.h)));
+      blocks.push({ nodes: component, x: left, y: rowTop,
+        w: Math.max(...component.map(n => positions.get(n.id).x + Math.ceil(n.w))) - left,
+        h: bottom - rowTop });
     });
+    // Pack independent connected groups side by side instead of a single tall strip.
+    if (blocks.length > 1) {
+      const totalW = blocks.reduce((sum, b) => sum + b.w, 0);
+      const totalH = blocks.reduce((sum, b) => sum + b.h, 0);
+      const count = Math.min(blocks.length, Math.max(2, Math.ceil(Math.sqrt(blocks.length * totalH * 1.6 / totalW))));
+      const widths = Array(count).fill(0);
+      blocks.forEach((b, i) => { widths[i % count] = Math.max(widths[i % count], b.w); });
+      let rowY = top;
+      for (let i = 0; i < blocks.length; i += count) {
+        const row = blocks.slice(i, i + count);
+        let colX = left;
+        row.forEach((b, col) => {
+          b.nodes.forEach(n => {
+            const p = positions.get(n.id);
+            p.x += colX - b.x; p.y += rowY - b.y;
+          });
+          colX += widths[col] + gapX;
+        });
+        rowY += Math.max(...row.map(b => b.h)) + gapY;
+      }
+      bottom = rowY - gapY;
+    }
     const count = Math.ceil(Math.sqrt(isolated.length));
     const widths = Array(count).fill(0);
     isolated.forEach((n, i) => { widths[i % count] = Math.max(widths[i % count], Math.ceil(n.w)); });
@@ -10523,6 +10648,7 @@
 
     let res;
     try {
+      window.RegionConditions.syncLoops(graph, true);
       res = await postJson('/api/run', { graph });
     } catch (err) {
       n.status = 'error'; n.statusText = `提交失败：${err.message}`;
@@ -11006,11 +11132,11 @@
   // inherit 是这一轮真正用的那套参数：写进新节点的 gen 里，图片详情（nodeImageInfo）与
   // 资产库详情（assetImageInfo）都读 gen，于是「这张是用什么词出的」当场能查到；
   // 点标题上的「生成」打开面板时也是这套参数，不用重新敲一遍。
-  // 原图和生成结果共用相同比例限制，小图不放大。
+  // 横图以宽、竖图以高为 620px，保持原图比例，不改变图片像素尺寸。
   function generatedNodeWidth(size) {
     const w = Number(size?.w), h = Number(size?.h);
-    if (!(w > 0 && h > 0)) return 640 * MEDIA_NODE_SCALE;
-    return w * Math.min(1, 640 / w, 760 / h) * MEDIA_NODE_SCALE;
+    if (!(w > 0 && h > 0)) return DEFAULT_NODE_WIDTH;
+    return DEFAULT_NODE_WIDTH * w / Math.max(w, h);
   }
 
   function spawnResultNodes(src, items, inherit, sizes) {
@@ -11019,6 +11145,9 @@
     // 每个节点一份独立对象：共享同一个 gen 会变成「改 A 的提示词，B 跟着变」
     const genOf = () => ({
       prompt: p.prompt || '',
+      regionConditions: p.regionConditions ? structuredClone(p.regionConditions) : undefined,
+      regionDimensions: p.regionDimensions ? { ...p.regionDimensions } : undefined,
+      smartRegional: p.smartRegional || undefined,
       ...(p.multiAngle ? { multiAngle: { ...p.multiAngle } } : {}),
       wf: p.wf || '',
       aspect: p.aspect || '1:1',
@@ -11041,7 +11170,7 @@
     const layout = items.map((_, i) => {
       const size = sizes[i];
       const w = generatedNodeWidth(size);
-      return { w, h: Math.min(760, w * size.h / size.w) + 36 };
+      return { w, h: w * size.h / size.w + 36 };
     });
     const y0 = Math.round(src.y);
     const baseX = Math.round(src.x + nodeWidth(src) + GAP);
@@ -11655,6 +11784,9 @@
     // 否则刷新后图片节点只剩一张图，参数和多图切换全丢（运行态 busy/status 不存）
     gen: n.gen ? {
       prompt: n.gen.prompt, wf: n.gen.wf,
+      regionConditions: n.gen.regionConditions,
+      regionDimensions: n.gen.regionDimensions,
+      smartRegional: n.gen.smartRegional || undefined,
       multiAngle: n.gen.multiAngle ? { ...n.gen.multiAngle } : undefined,
       // 视频生成参数与提示词一起随画布保存
       resolution: n.gen.resolution, duration: n.gen.duration, videoType: n.gen.videoType,
@@ -12652,7 +12784,15 @@
       ] : []),
       ['复制节点', () => copySelection(), '', icon('layers')],
       [n.plain ? '展开生成面板' : '收起生成面板', () => {
-        nodesEl.querySelector(`.node[data-id="${CSS.escape(n.id)}"] .n-genon`)?.click();
+        const collapse = !n.plain;
+        const targets = state.nodes.filter((node) => state.selected.has(node.id)
+          && (node.type === 'image' || node.type === 'video'));
+        for (const node of targets) {
+          if (collapse) node.plain = true;
+          else delete node.plain;
+          rerenderNode(node.id);
+        }
+        queueSave(); commit();
       }, '', icon('setting')],
       ['删除节点', () => removeNode(n.id), 'danger', icon('clear')],
     ] : [
@@ -13045,6 +13185,15 @@
       }
     }
     if (ev.key === 'Delete' || ev.key === 'Backspace') {
+      if (ev.key === 'Delete' && state.selected.size === 1 && !state.linkSel.size) {
+        const n = getNode([...state.selected][0]);
+        if (smartOn(n)) {
+          ev.preventDefault();
+          const panel = document.querySelector(`[data-panel-for="${CSS.escape(n.id)}"]`);
+          panel?._regionEditor?.deleteSelected();
+          return;
+        }
+      }
       // 框选能同时选中节点和连线，Delete 就一起删：只删线、节点留在原地会很怪。
       if (state.linkSel.size || state.selected.size) {
         ev.preventDefault();
@@ -16026,7 +16175,13 @@
   }
 
   // 把一条预设写进编辑器：mode=insert 插在光标处，mode=replace 整段换掉
-  function presetApply(n, p, mode) {
+  function presetApply(n, p, mode, binding) {
+    if (binding) {
+      binding.apply(p.text || '', mode);
+      closePresetPop();
+      flash(`${mode === 'replace' ? '已用预设替换' : '已插入预设'}：${p.name}`);
+      return;
+    }
     const h = textEditors.get(n.id);
     const ed = activeTextEd(n);
     if (!ed) return;
@@ -16053,21 +16208,50 @@
     flash(`${mode === 'replace' ? '已用预设替换' : '已插入预设'}：${p.name}`);
   }
 
-  async function savePresetFrom(n, done) {
-    const text = String(n.value || '').trim();
+  async function savePresetFrom(n, done, binding) {
+    const text = String(binding ? binding.getText() : n.value || '').trim();
     if (!text) { flash('这个节点还没有提示词'); return; }
     const name = prompt('预设名称（留空就用前 16 个字）', text.slice(0, 16));
     if (name == null) return;
-    const j = await presetsApi({ op: 'save', name: name.trim(), text, html: n.html || '' });
+    const j = await presetsApi({ op: 'save', name: name.trim(), text, html: binding ? '' : n.html || '' });
     if (!j) return;
     flash(`已存为预设：${(j.item || {}).name || name}`);
     if (done) done();
   }
 
-  async function openTextPresets(n, anchor) {
+  const GEN_TEXT_PRESETS = [
+    { id: 'builtin:views', name: '角色三视图', text: '基于参考图生成同一角色的设计标准三视图：正面、侧面、背面全身视图，并补充面部近景。保持角色身份、五官、发型、服装、配饰和身体比例一致。背景干净，排列清楚，完整展示头顶和脚部，细节清晰。' },
+    { id: 'builtin:fusion', name: '角色场景融合', text: '以图1为场景，图2仅提供角色外貌与服装参考。将同一角色自然放入场景，人物大小符合透视，身体比例自然。匹配场景光照、明暗、清晰度与材质，保留原有肤色、发色和服装颜色，不额外调色。脚部准确接触地面，添加自然的接触阴影、投影和适量倒影。保持背景及整体色调，避免白边、灰框、透明感和拼贴痕迹。' },
+    { id: 'builtin:background', name: '更换背景', text: '保留参考图中主体的身份、五官、发型、服装、姿态与身体比例，只将背景替换为【填写新场景】。匹配新场景的透视、光照方向和阴影，保留主体自然色彩及清晰细节，边缘自然，无白边、光晕或残留背景。' },
+    { id: 'builtin:local', name: '局部修改', text: '仅将【填写修改对象】修改为【填写目标效果】。保留其余主体、画面构图、透视、背景、光照及整体色调。修改处的材质、清晰度和阴影与周围一致，不出现模糊边界、矩形色块或拼贴痕迹。' },
+  ];
+
+  function openGenPresets(n, anchor, editor) {
+    if (!editor) return;
+    const sides = promptSides(editor, true);
+    openTextPresets(n, anchor, {
+      getText: () => promptText(editor),
+      apply: (text, mode) => {
+        if (!editor.isConnected) return;
+        const extras = n.gen?.extras?.slice();
+        fillPrompt(editor, mode === 'replace' ? text : `${sides.before}${text}${sides.after}`, n);
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        if (extras) { n.gen.extras = extras; renderRefs(n); }
+        editor.focus(); queueSave(); commit();
+      },
+    });
+  }
+
+  async function openTextPresets(n, anchor, binding) {
     if (presetPop) { closePresetPop(); return; }
     const pop = document.createElement('div');
     pop.className = 'text-preset-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', '文本预设');
+    pop.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Escape') { ev.preventDefault(); closePresetPop(); anchor.focus(); }
+    });
     pop.addEventListener('pointerdown', (ev) => ev.stopPropagation());
     const head = document.createElement('div');
     head.className = 'tpp-head';
@@ -16077,7 +16261,7 @@
     saveBtn.type = 'button';
     saveBtn.className = 'tpp-btn tpp-save';
     saveBtn.textContent = '存当前';
-    saveBtn.title = '把现在这个节点的提示词存成预设（标题 / 列表 / 加粗这些排版一起存）';
+    saveBtn.title = binding ? '把输入框中的提示词保存为自定义预设' : '把现在这个节点的提示词存成预设（标题 / 列表 / 加粗这些排版一起存）';
     head.append(title, saveBtn);
     const listEl = document.createElement('div');
     listEl.className = 'tpp-list';
@@ -16087,7 +16271,7 @@
 
     const render = () => {
       listEl.innerHTML = '';
-      const items = textPresets || [];
+      const items = binding ? [...GEN_TEXT_PRESETS, ...(textPresets || [])] : textPresets || [];
       if (!items.length) {
         const empty = document.createElement('p');
         empty.className = 'tpp-empty';
@@ -16096,6 +16280,12 @@
         return;
       }
       items.forEach((p) => {
+        const builtin = binding && GEN_TEXT_PRESETS.includes(p);
+        if (binding && (p === items[0] || p === items[GEN_TEXT_PRESETS.length])) {
+          const heading = document.createElement('div');
+          heading.className = 'tpp-group'; heading.textContent = builtin ? '内置模板' : '我的预设';
+          listEl.appendChild(heading);
+        }
         const row = document.createElement('div');
         row.className = 'tpp-item';
         row.title = '点击插入到光标处';
@@ -16112,7 +16302,7 @@
         rep.className = 'tpp-btn';
         rep.textContent = '替换';
         rep.title = '用这条预设替换整段提示词';
-        rep.onclick = (ev) => { ev.stopPropagation(); presetApply(n, p, 'replace'); };
+        rep.onclick = (ev) => { ev.stopPropagation(); presetApply(n, p, 'replace', binding); };
         const del = document.createElement('button');
         del.type = 'button';
         del.className = 'tpp-btn tpp-del';
@@ -16124,26 +16314,37 @@
           if (!await presetsApi({ op: 'remove', ids: [p.id] })) return;
           render();
         };
-        ops.append(rep, del);
+        ops.append(rep);
+        if (!builtin) ops.append(del);
         row.append(nm, pv, ops);
-        row.onclick = () => presetApply(n, p, 'insert');
+        row.tabIndex = 0; row.setAttribute('role', 'button');
+        row.setAttribute('aria-label', `插入预设：${p.name}`);
+        row.onclick = () => presetApply(n, p, 'insert', binding);
+        row.onkeydown = (ev) => {
+          if (ev.target === row && (ev.key === 'Enter' || ev.key === ' ')) {
+            ev.preventDefault(); presetApply(n, p, 'insert', binding);
+          }
+        };
         listEl.appendChild(row);
       });
     };
-    saveBtn.onclick = () => savePresetFrom(n, render);
+    saveBtn.onclick = () => savePresetFrom(n, render, binding);
 
     // 贴在按钮下方；下方放不下就翻到上方（和颜色气泡同一套算法）
-    const r = anchor.getBoundingClientRect();
-    const w = pop.offsetWidth || 280, h = pop.offsetHeight || 240;
-    const left = clamp(r.left + r.width / 2 - w / 2, 10, Math.max(10, window.innerWidth - w - 10));
-    let top = r.bottom + 6;
-    if (top + h > window.innerHeight - 10) top = Math.max(10, r.top - h - 6);
-    pop.style.left = `${Math.round(left)}px`;
-    pop.style.top = `${Math.round(top)}px`;
+    const place = () => {
+      const r = anchor.getBoundingClientRect();
+      const w = pop.offsetWidth || 280, h = pop.offsetHeight || 240;
+      const left = clamp(r.left + r.width / 2 - w / 2, 10, Math.max(10, window.innerWidth - w - 10));
+      let top = r.bottom + 6;
+      if (top + h > window.innerHeight - 10) top = Math.max(10, r.top - h - 6);
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    };
 
-    render();
+    render(); place();
     await loadPresets(true);
-    render();
+    if (presetPop !== pop) return;
+    render(); place();
     setTimeout(() => {
       if (presetPop !== pop) return;
       document.addEventListener('pointerdown', closePresetPop, { once: true });
@@ -16993,7 +17194,15 @@
     const cv = document.createElement('canvas');
     cv.width = f.nw;
     cv.height = f.nh;
-    cv.getContext('2d').drawImage(img, f.ox, f.oy);
+    const wfNow = wfOptions().find((o) => o.id === (n.gen && n.gen.wf));
+    const ctx = cv.getContext('2d');
+    // Image-only workflows ignore alpha; transparent padding otherwise becomes black RGB.
+    // Native mask workflows retain transparent padding for their mask input.
+    if (wfNow && !wfNow.alphaMask) {
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, f.nw, f.nh);
+    }
+    ctx.drawImage(img, f.ox, f.oy);
     // 原有笔画整体平移，再补上新长出来的四条带子
     const old = maskDocOf(n);
     const strokes = ((old && old.strokes) || []).map(shiftStroke(f.ox, f.oy));
@@ -17003,7 +17212,6 @@
     //   会把它算成黑边，模型整张重画一遍。两条路都能扩，只是精度不同。
     // 早先这里无条件写遮罩，于是「不吃遮罩的工作流」全被 reconcileWorkflow 换掉，
     // 用户看到的就是「我选的工作流一点生成就跳回默认那个」。
-    const wfNow = wfOptions().find((o) => o.id === (n.gen && n.gen.wf));
     if (!wfNow || wfNow.alphaMask) {
       outpaintBands(W, H, f.nw, f.nh, f.ox, f.oy)
         .forEach((r) => strokes.push({ tool: 'rect', rect: r }));
@@ -17525,7 +17733,7 @@
     const box = document.querySelector(`[data-panel-for="${CSS.escape(n.id)}"] .wfsel`);
     const span = box && box.querySelector('.gm-btn span');
     if (!span) return;
-    const hit = wfOptions().find((o) => o.id === n.gen.wf);
+    const hit = (smartOn(n) ? smartWorkflowOptions(n) : wfOptions()).find((o) => o.id === n.gen.wf);
     span.textContent = hit ? hit.label : '未选择工作流';
     // 图标一起换：只换字不换标，会出现「写着 Qwen、前面挂着 Krea 的标」
     const ico = box.querySelector('.gensel-icon');
@@ -17877,14 +18085,40 @@
     mctx.scale(W / doc.w, H / doc.h);
     paintStrokes(mctx, doc, true);
 
+    if (doc.clipInside) {
+      const box = maskBBox(doc);
+      if (box) {
+        const x = Math.max(0, Math.floor(box.x * W / doc.w) - 2);
+        const y = Math.max(0, Math.floor(box.y * H / doc.h) - 2);
+        const w = Math.min(W - x, Math.ceil((box.x + box.w) * W / doc.w) + 2 - x);
+        const h = Math.min(H - y, Math.ceil((box.y + box.h) * H / doc.h) + 2 - y);
+        const pixels = lctx.getImageData(x, y, w, h);
+        window.RegionConditions.harmonize(octx.getImageData(x, y, w, h).data,
+          pixels.data, mctx.getImageData(x, y, w, h).data, w, h);
+        lctx.putImageData(pixels, x, y);
+      }
+    }
+
     const soft = canvasOf(W, H);
     const sctx = soft.getContext('2d');
-    const r = Math.max(4, Math.round(Math.min(rect.w, rect.h) * CROP_FEATHER));
+    const bounds = doc.clipInside ? maskBBox(doc) : rect;
+    const r = Math.max(4, Math.round(Math.min(bounds?.w || rect.w, bounds?.h || rect.h) * CROP_FEATHER));
     // 老 Safari 没有 ctx.filter：拿不到就退化成硬边，图还是对的，只是接缝明显一点
     const canBlur = 'filter' in sctx;
     if (canBlur) sctx.filter = `blur(${r}px)`;
     sctx.drawImage(m, 0, 0);
     if (canBlur) sctx.filter = 'none';
+    if (doc.clipInside) {
+      // A clipped Gaussian retains ~50% opacity at the rectangle edge, producing
+      // a visible tonal seam. Remap its inner half to start at zero opacity.
+      const feather = sctx.getImageData(0, 0, W, H);
+      const hard = mctx.getImageData(0, 0, W, H).data;
+      for (let i = 3; i < feather.data.length; i += 4) {
+        const t = Math.max(0, Math.min(1, (feather.data[i] - 128) / 127));
+        feather.data[i] = hard[i] ? Math.round(255 * t * t * (3 - 2 * t)) : 0;
+      }
+      sctx.putImageData(feather, 0, 0);
+    }
 
     lctx.globalCompositeOperation = 'destination-in';
     lctx.drawImage(soft, 0, 0);
@@ -18185,27 +18419,12 @@
   //
   // **不走遮罩**：遮罩是二值的（改 / 不改），它说不清「这根箭头指着的那只碗」。
   // 画上去的箭头、圈、序号是模型看得懂的指示，和描述里那句「换成青花瓷盘」一起才构成完整要求。
-  // 每颗按钮只有图标：这条工具条长在节点里，宽度就是节点的宽度（380），
-  // 五个中文词 + 撤销 / 清除 / 滑杆 / 退出 挤不进一行。文字退到 title 和 aria-label。
+  // 标注工具只负责画框，描述在节点底部编辑。
   const SMART_TOOLS = [
-    // 「点一下」和「圈一块」合成一个工具：抬手之前谁也说不准用户是想点还是想框，
-    // 让他先选一次工具，多半会选错再返工。两种标记都编号，描述里「1 换成红色」才对得上号。
-    // 第五个 true = 这颗带文字。默认工具是它，图标又是一颗抽象的水滴，
-    // 光靠图标认不出是「标注」；其余四颗保持纯图标，一行才排得下。
-    ['mark', 'mark', '标注', '点一下标出位置，拖一下圈出一块（都会编号）', true],
-    ['brush', 'brush', '画笔', '自由涂出要改的范围'],
-    ['arrow', 'arrow', '箭头', '从起点拖到目标，指哪改哪'],
-    ['text', 'text', '文字', '在图上写备注，另用标注或画笔圈出编辑区域'],
-    ['eraser', 'eraser', '橡皮', '擦掉标错的地方'],
+    ['mark', 'mark', '标注', '拖出区域框，点击框在底部编辑描述', true],
   ];
-  // 标记的颜色可以自己挑（工具条上那颗色块）。
-  // 默认用参考图那个蓝：比 UI 上的浅蓝饱和得多，压在照片上不会和背景糊在一起
-  // （用户最早说的「标记点不明显」，一半原因是白色，一半是浅色）。
-  // 第二个预设是扩图 / 裁剪选框用的浅蓝，想要和那套完全一致时选它。
-  // 颜色存在 n.gen.smart.color 里，跟着画布一起存档。
+  // 兼容旧草稿中的画笔、箭头等标记；新选框由区域编辑器自动配色。
   const MARK_DEFAULT = '#3d5afe';
-  // 预设色：「自然场景里很少出现、又彼此分得开」的几档。红不在里面——红色留给「危险」。
-  const SMART_COLORS = ['#3d5afe', '#6ea8fe', '#ff3d8b', '#22d3ee', '#a3e635', '#fbbf24'];
   const MARK_HALO = 'rgba(8, 10, 14, 0.62)';       // 主色外面那道深色描边
   // #rgb / #rrggbb → rgba()。给画笔算半透明主色用；认不出来就退回默认蓝。
   function inkAlpha(hex, a) {
@@ -18214,14 +18433,6 @@
     const v = /^[0-9a-f]{6}$/i.test(s) ? parseInt(s, 16) : NaN;
     if (!Number.isFinite(v)) return inkAlpha(MARK_DEFAULT, a);
     return `rgba(${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255}, ${a})`;
-  }
-
-  // 优先使用普通图像编辑工作流做裁切重绘；只有遮罩工作流时走原生 alpha 遮罩。
-  function annotateWorkflow() {
-    const all = wfOptions();
-    const def = all.find((o) => o.id === wfDefaultId('img2img') && o.group === 'img2img' && o.category === 'img2img');
-    const plain = all.filter((o) => o.image && !o.alphaMask && o.group === 'img2img' && o.category === 'img2img');
-    return (def && def.image && !def.alphaMask ? def : null) || plain[0] || maskWorkflow();
   }
 
   function smartMask(doc) {
@@ -18251,11 +18462,69 @@
   }
   function smartOn(n) { return !!smartDocOf(n); }
 
+  async function regionWorkflowFor(n) {
+    const id = n.gen?.wf;
+    if (id) {
+      const graph = await loadGraphById(id);
+      const boxes = Object.entries(graph || {}).find(([, item]) => item.class_type === 'CreateBoundingBoxes');
+      if (boxes) return { id, graph, boxId: boxes[0] };
+    }
+    throw new Error('请在工作流下拉列表中选择支持区域条件编辑的工作流');
+  }
+
+  async function smartRegionRun(n, doc, prompt) {
+    if (!doc.regionBoxes?.length) { flash('先添加一个区域框'); return; }
+    if (doc.regionBoxes.some((box) => !box.metadata?.desc?.trim() && !box.metadata?.text?.trim() && !box.metadata?.palette?.length) && !prompt) {
+      flash('请填写区域描述、文字或配色，也可以在下方输入整体修改要求'); return;
+    }
+    if (n.gen.smartSubmitting) return;
+    n.gen.smartSubmitting = true;
+    try {
+      const workflow = await regionWorkflowFor(n);
+      if (smartDocOf(n) !== doc) return;
+      const regions = { [workflow.boxId]: { __value__: structuredClone(doc.regionBoxes) } };
+      startSmartGeneration(n, doc, {
+        wf: workflow.id, prompt: [prompt, smartAnnotationHints(doc)].filter(Boolean).join('\n'),
+        aspectAuto: true, smartRegional: true, regionConditions: { [workflow.id]: regions },
+        regionDimensions: { w: doc.w, h: doc.h },
+      });
+    } catch (err) { flash(`区域编辑准备失败：${err.message}`); }
+    finally { n.gen.smartSubmitting = false; }
+  }
+
+  function startSmartGeneration(n, doc, options, mask = null) {
+    const { prompt, ...params } = options;
+    Object.assign(params, { batch: 1, style: null, smartReplace: false, replaceOnComplete: false });
+    if (!params.smartRegional) params.smartRegional = false;
+    const restore = Object.fromEntries(Object.keys(params).map((key) => [key, n.gen[key]]));
+    n.gen.smartDraft = structuredClone(doc);
+    delete n.gen.smart;
+    Object.assign(n.gen, params);
+    n.gen.smartTask = { prompt, mask, restore };
+    rerenderNode(n.id, true); queueSave(); commit();
+    // 原节点只承接进度；沿用普通图生图的完成逻辑，成功后才创建结果节点。
+    generateImage(n);
+  }
+
+  function smartAnnotationHints(doc) {
+    const pos = (p) => `横向${Math.round(p[0] / doc.w * 100)}%、纵向${Math.round(p[1] / doc.h * 100)}%`;
+    const notes = doc.strokes.map((s) => {
+      const kind = strokeKind(s);
+      if (kind === 'arrow' && s.to) return `箭头指向${pos(s.to)}`;
+      if (kind === 'dot' && s.at) return `标记点位于${pos(s.at)}`;
+      if (kind === 'text' && s.at) return `备注“${s.text}”位于${pos(s.at)}`;
+      if (kind === 'brush' && s.pts?.length) {
+        return `画笔标记范围：${pos([Math.min(...s.pts.map((p) => p[0])), Math.min(...s.pts.map((p) => p[1]))])}至${pos([Math.max(...s.pts.map((p) => p[0])), Math.max(...s.pts.map((p) => p[1]))])}`;
+      }
+      return '';
+    }).filter(Boolean);
+    return notes.length ? `【辅助标注】${notes.join('；')}` : '';
+  }
+
   function startSmartEdit(n) {
     if (!n || n.type !== 'image' || !n.dataURL) { flash('这个节点还没有图片，先出一张再来编辑'); return; }
     if (smartOn(n)) { exitSmartEdit(n); return; }     // 再点一次＝退出
-    const wf = annotateWorkflow();
-    if (!wf) {
+    if (!imageWorkflowOptions().some((o) => o.image)) {
       flash('这台机器上没有「只吃图」的工作流：先去「工作流库」导入一个图像编辑（Qwen / Krea 编辑这类）');
       return;
     }
@@ -18280,7 +18549,7 @@
       // rerender 是整块重建，提示词和参考图都靠 buildGenPanel 重新贴回去。正常路径没问题，
       // 但框停在空状态、数据却还在 n.gen 里是能出现的不一致（用户看到的就是「点一下词全没了」）。
       // 这里只在「框空 + 有数据」时补一次，正常路径一个字都不会动。
-      if (ta && !promptText(ta).trim() && String(n.gen.prompt || '').trim()) fillPrompt(ta, n.gen.prompt, n);
+      if (ta && !(panel._regionIndex >= 0) && !promptText(ta).trim() && String(n.gen.prompt || '').trim()) fillPrompt(ta, n.gen.prompt, n);
       renderRefs(n);
       if (ta) ta.focus();
       flash('在图上标出要改的地方，再在下面的提示词框里写一句要求，点生成');
@@ -18289,6 +18558,7 @@
 
   function exitSmartEdit(n) {
     if (!n || !n.gen || !n.gen.smart) return;
+    n.gen.smartDraft = structuredClone(n.gen.smart);
     delete n.gen.smart;
     rerenderNode(n.id, true);
     queueSave();
@@ -18563,6 +18833,8 @@
       doc.w = im.naturalWidth;
       doc.h = im.naturalHeight;
       doc.strokes.length = 0;
+      delete doc.regionBoxes;
+      delete doc.regionMode;
       cv.width = doc.w;
       cv.height = doc.h;
     }
@@ -18572,8 +18844,7 @@
     bar.dataset.smartFor = n.id;
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', '智能编辑的标记工具');
-    // 一条到底：五个标记工具 / 撤销·清除 / 粗细 / 退出，中间用细分隔线分组。
-    // 只有图标，文字退到 title（节点宽度 380，五个中文词 + 这些控件一行放不下）。
+    // 画框、撤销/重做、清空和退出。
     bar.innerHTML = `
       <div class="sm-tools" role="group" aria-label="标记工具">
         ${SMART_TOOLS.map(([k, ico, label, tip, main], i) => `<button type="button"
@@ -18582,25 +18853,17 @@
           ><span class="sm-ico" data-icon="${ico}"></span>${main ? `<span class="sm-lbl">${label}</span>` : ''}</button>`).join('')}
       </div>
       <span class="sm-sep" aria-hidden="true"></span>
-      <button type="button" class="sm-btn" data-act="undo" data-icon="undo"
-        title="撤销上一笔（Ctrl+Z）" aria-label="撤销"></button>
+      <div class="sm-history" role="group" aria-label="历史操作">
+        <button type="button" class="sm-btn" data-act="undo" data-icon="undo"
+          title="撤销上一步（Ctrl+Z）" aria-label="撤销上一步"></button>
+        <button type="button" class="sm-btn" data-act="redo" data-icon="redo"
+          title="重做下一步（Ctrl+Shift+Z / Ctrl+Y）" aria-label="重做下一步"></button>
+      </div>
       <button type="button" class="sm-btn" data-act="clear" data-icon="clear"
         title="清空全部标记" aria-label="清除"></button>
       <span class="sm-sep" aria-hidden="true"></span>
-      <label class="sm-size" title="标记的粗细 48（[ ] 也能调）">
-        <input type="range" min="8" max="200" step="1" value="48" aria-label="标记粗细"></label>
-      <span class="sm-sep" aria-hidden="true"></span>
-      <button type="button" class="sm-btn sm-color" data-act="color"
-        title="标记的颜色" aria-label="标记颜色"><i class="sm-swatch"></i></button>
-      <span class="sm-sep" aria-hidden="true"></span>
       <button type="button" class="sm-btn sm-exit" data-act="exit" data-icon="close"
-        title="退出标记模式（Esc）" aria-label="退出"></button>
-      <div class="sm-palette hidden" role="group" aria-label="标记颜色">
-        ${SMART_COLORS.map((c) => `<button type="button" class="sm-c" data-c="${c}"
-          style="--c:${c}" title="${c}" aria-label="用 ${c}"></button>`).join('')}
-        <label class="sm-custom" title="自定义颜色">
-          <input type="color" value="${MARK_DEFAULT}" aria-label="自定义标记颜色" /></label>
-      </div>`;
+        title="退出标记模式（Esc）" aria-label="退出"></button>`;
     // 点工具条不能把节点选丢了
     bar.addEventListener('pointerdown', (ev) => ev.stopPropagation());
     panel.parentElement.insertBefore(bar, panel);
@@ -18612,8 +18875,8 @@
     // 现在要求反过来了（条只包住那排图标），那套量宽逻辑一并删掉。
 
     const undoBtn = bar.querySelector('[data-act="undo"]');
-    const sizeEl = bar.querySelector('.sm-size input');
-    const sizeLabel = bar.querySelector('.sm-size');
+    const redoBtn = bar.querySelector('[data-act="redo"]');
+    redoBtn.disabled = undoStack.idx >= undoStack.stack.length - 1;
     const ta = panel.querySelector('.gen-prompt');
     // 空着的时候换一句「这里该写什么」：这个框平时是「生图提示词」，此刻是「要改成什么样」
     if (ta && !promptText(ta).trim()) ta.dataset.ph = '要改成什么样？例如：换成青花瓷盘，其他不要动';
@@ -18657,47 +18920,6 @@
       }).join('');
     };
 
-    // 颜色：主色自己挑，存在这张图的草稿里（n.gen.smart.color），跟着画布一起存档。
-    const swatchEl = bar.querySelector('.sm-swatch');
-    const paletteEl = bar.querySelector('.sm-palette');
-    const colorBtn = bar.querySelector('[data-act="color"]');
-    const customEl = paletteEl.querySelector('input[type="color"]');
-    const paintSwatch = () => {
-      const c = doc.color || MARK_DEFAULT;
-      if (swatchEl) swatchEl.style.background = c;
-      const low = String(c).toLowerCase();
-      paletteEl.querySelectorAll('[data-c]').forEach((b) => {
-        b.setAttribute('aria-pressed', b.dataset.c.toLowerCase() === low ? 'true' : 'false');
-      });
-      if (customEl && /^#[0-9a-f]{6}$/i.test(c)) customEl.value = c;
-    };
-    const setColor = (hex) => {
-      if (!hex) return;
-      doc.color = hex;
-      paintSwatch();
-      redraw();
-      renderThumbs();
-      queueSave();
-    };
-    colorBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      paletteEl.classList.toggle('hidden');
-    };
-    paletteEl.querySelectorAll('[data-c]').forEach((b) => {
-      b.onclick = (ev) => {
-        ev.stopPropagation();
-        setColor(b.dataset.c);
-        paletteEl.classList.add('hidden');
-      };
-    });
-    customEl.oninput = () => setColor(customEl.value);
-    // 点到工具条以外就收起来（工具条自己内部的点击不算）
-    document.addEventListener('pointerdown', (ev) => {
-      if (paletteEl.classList.contains('hidden') || bar.contains(ev.target)) return;
-      paletteEl.classList.add('hidden');
-    }, { signal: ac.signal });
-    paintSwatch();
-
     // 标记层按**显示尺寸**铺像素：canvas 内部固定成原图像素的话，画布一放大就是一张
     // 被拉伸的位图，线全是糊的。按显示尺寸 × dpr 重建之后，逻辑坐标仍是图片像素
     // （paintAnnotations 开头统一 setTransform），位置一点不动，只是线条更锐利。
@@ -18727,9 +18949,10 @@
     const refresh = () => {
       const marks = doc.strokes.filter((s) => strokeKind(s) !== 'eraser').length;
       bar.dataset.marks = String(marks);
-      undoBtn.disabled = !doc.strokes.length;
+      undoBtn.disabled = undoStack.idx <= 0;
       renderThumbs();          // 标记变了，缩略图那一排跟着变
       queueSave();
+      commit();
     };
 
     // 落笔只在显示层换算一次：canvas 内部是原图像素，CSS 上铺满这个框
@@ -18933,40 +19156,71 @@
     window.addEventListener('pointerup', endMark, { signal: ac.signal });
     window.addEventListener('pointercancel', endMark, { signal: ac.signal });
 
+    // 标注框和区域条件是一份数据：旧的矩形标记只迁移一次，保留其他笔画。
+    doc.regionBoxes ||= doc.strokes.filter((s) => strokeKind(s) === 'rect' && s.rect?.[2] > 0 && s.rect?.[3] > 0)
+      .map((s) => ({ x: s.rect[0], y: s.rect[1], width: s.rect[2], height: s.rect[3], metadata: { type: 'obj', text: '', desc: '', palette: [] } }));
+    doc.strokes = doc.strokes.filter((s) => strokeKind(s) !== 'rect');
+    delete doc.regionMode; // 兼容旧版单独的“区域条件”模式。
+    const target = { class_type: 'CreateBoundingBoxes', inputs: {
+      width: doc.w, height: doc.h, editor_state: { __value__: structuredClone(doc.regionBoxes) },
+    } };
+    const regionUI = window.RegionConditions.editor({ graph: { regions: target }, values: {} },
+      { node: 'regions', key: 'regions.editor_state' }, () => {
+        doc.regionBoxes = structuredClone(target.inputs.editor_state.__value__);
+        queueSave(); commit(); undoBtn.disabled = undoStack.idx <= 0;
+      }, n.dataURL, thumb, {
+        selected: doc.regionSelected,
+        colors: doc.regionColors,
+        onColors: (colors) => { doc.regionColors = colors; },
+        onSelect: (index, box) => {
+          panel._regionIndex = index;
+          doc.regionSelected = index;
+          paintWfChip(n);
+          if (ta) {
+            const value = index < 0 ? n.gen.prompt || '' : box?.metadata?.desc || '';
+            fillPrompt(ta, value, n);
+            ta.classList.toggle('is-empty', !value);
+            ta.dataset.ph = index < 0 ? '填写整张图的修改要求，或点击原图上的框编辑该区域'
+              : `区域 ${index + 1} 要改成什么样？在这里填写描述`;
+            ta.setAttribute('aria-label', index < 0 ? '整体修改要求' : `区域 ${index + 1} 的描述`);
+          }
+          queueSave();
+        },
+      });
+    panel._regionEditor = regionUI;
+    regionUI.classList.add('sm-region-fields');
+    if (ta) ta.parentElement.insertBefore(regionUI, ta);
+    requestAnimationFrame(() => { if (panel.isConnected) syncSmartWorkflowMenu(n); });
+    thumb.classList.add('sm-region-mode');
+
     const setTool = (k) => {
       sess.tool = k;
       bar.querySelectorAll('[data-tool]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.tool === k)));
       cv.style.cursor = k === 'text' ? 'text' : 'crosshair';
+      thumb.classList.toggle('sm-draw-marks', k !== 'mark');
+      renderThumbs(); undoBtn.disabled = undoStack.idx <= 0;
     };
     bar.querySelectorAll('[data-tool]').forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
 
-    const setSize = (v) => {
-      sess.size = Math.round(clamp(v, 8, 200));
-      sizeEl.value = sess.size;
-      // 数字放进 title：滑杆旁边再挤一个「48」，一行里第二个裸数字，
-      // 和右边的工具图标不是一个量级的东西，看着像标签掉了
-      sizeLabel.title = `标记的粗细 ${sess.size}（[ ] 也能调）`;
-    };
-    sizeEl.oninput = () => setSize(Number(sizeEl.value));
-
-    const undo = () => { doc.strokes.pop(); redraw(); refresh(); };
     undoBtn.onclick = undo;
+    redoBtn.onclick = redo;
     bar.querySelector('[data-act="clear"]').onclick = () => {
-      if (!doc.strokes.length) return;
-      doc.strokes.length = 0;
-      redraw();
-      refresh();
+      if (!doc.strokes.length && !doc.regionBoxes.length) return;
+      doc.regionBoxes = []; doc.regionColors = []; doc.regionSelected = -1; doc.strokes.length = 0;
+      queueSave(); commit(); rerenderNode(n.id, true);
     };
     bar.querySelector('[data-act="exit"]').onclick = () => exitSmartEdit(n);
 
     window.addEventListener('keydown', (ev) => {
       if (!focused()) return;
+      if (ev.defaultPrevented) return;
+      if (ev.target?.closest?.('.region-editor')) return;
       // 焦点在提示词框里时键盘归那个框：Ctrl+Z 该撤文字，Esc 不该把标记清掉
       if (ev.target && panel.contains(ev.target)) return;
       if (ev.key === 'Escape') { ev.preventDefault(); exitSmartEdit(n); return; }
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); return; }
-      if (ev.key === '[') { ev.preventDefault(); setSize(sess.size - 4); }
-      if (ev.key === ']') { ev.preventDefault(); setSize(sess.size + 4); }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+        ev.preventDefault(); undo(); return;
+      }
     }, { signal: ac.signal });
 
     setTool('mark');
@@ -18981,15 +19235,18 @@
     if (!doc) return;
     const panel = document.querySelector(`[data-panel-for="${CSS.escape(n.id)}"]`);
     const ta = panel ? panel.querySelector('.gen-prompt') : null;
-    const prompt = (ta ? promptText(ta) : String((n.gen && n.gen.prompt) || '')).trim();
+    const prompt = (doc.regionBoxes?.length ? String(n.gen.prompt || '')
+      : ta ? promptText(ta) : String((n.gen && n.gen.prompt) || '')).trim();
+    if (doc.regionBoxes?.length) { smartRegionRun(n, doc, prompt); return; }
     if (!doc.strokes.length) { flash('先在这张图上标出要改的地方：点一下、圈一块，或者涂一笔'); return; }
     if (!prompt) { flash('再写一句要改成什么样，比如「换成青花瓷盘」'); if (ta) ta.focus(); return; }
     const mask = smartMask(doc);
     if (!mask) { flash('请用标注、箭头或画笔选出编辑区域；文字备注只提供说明'); return; }
     if (n.gen.smartSubmitting) return;
     n.gen.smartSubmitting = true;
-    const wf = annotateWorkflow();
+    const wf = smartWorkflowOptions(n).find((o) => o.id === n.gen.wf);
     loadImageEl(n.dataURL).then(() => {
+      if (smartDocOf(n) !== doc) return;
       const locations = markBoxes(doc).map((b) => {
         const x = Math.round((b.x + b.w / 2) / doc.w * 100);
         const y = Math.round((b.y + b.h / 2) / doc.h * 100);
@@ -19006,23 +19263,10 @@
           locations.push(`涂画区域位于原图${pos([x, y])}附近`);
         }
       }
-      // 保留草稿，失败后可以重新打开智能编辑调整；源节点暂时退出标记模式。
-      n.gen.smartDraft = JSON.parse(JSON.stringify(doc));
-      delete n.gen.smart;
-      const made = addImageNode(n.x + nodeWidth(n) + 60, n.y, {
-        // 节点保留原图；标记转成遮罩，生成结果只贴回选中区域。
-        dataURL: n.dataURL,
-        w: nodeWidth(n),
-        title: `智能编辑 · ${n.title}`,
-        gen: { wf: wf ? wf.id : '', prompt, aspectAuto: true,
-          smartHint: locations.join('；'), smartReplace: true },
-      });
-      carryMask(n, made, mask);
-      selectOnly(made.id);
-      flash(wf
-        ? '智能编辑：标记和描述都带过去了，正在生成'
-        : '智能编辑：这台机器上没有能吃图的工作流，先在面板里选一个');
-      if (wf) generateImage(made);
+      if (!wf) { flash('请在工作流下拉列表中选择适用于当前标记的工作流'); return; }
+      startSmartGeneration(n, doc, {
+        wf: wf.id, prompt, aspectAuto: true, smartHint: locations.join('；'),
+      }, mask);
     }).catch(() => flash('图片加载失败，无法创建编辑任务'))
       .finally(() => { n.gen.smartSubmitting = false; });
   }

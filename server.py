@@ -1207,6 +1207,37 @@ def scan_residue(graph: dict, slots: list[dict] | None = None) -> list[dict]:
     return found
 
 
+def sync_region_loops(graph: dict) -> None:
+    """只同步读取区域数组的 For 循环，不碰宽高比等其他循环。"""
+    def source(link):
+        return graph.get(str(link[0]), {}) if is_link(link) else {}
+
+    for loop in graph.values():
+        if loop.get("class_type") != "StartLoop":
+            continue
+        inputs = loop.get("inputs", {})
+        if inputs.get("mode") != "For":
+            continue
+        seed = source(inputs.get("initial_iteration_value"))
+        if seed.get("class_type") != "CreateList":
+            continue
+        queue = source(seed.get("inputs", {}).get("inputs.input1"))
+        if queue.get("class_type") != "ConvertArrayToString":
+            continue
+        array = queue.get("inputs", {}).get("array")
+        boxes = source(array)
+        if boxes.get("class_type") != "CreateBoundingBoxes" or array[1] != 2:
+            continue
+        value = boxes.get("inputs", {}).get("editor_state", [])
+        if isinstance(value, dict):
+            value = value.get("__value__", [])
+        if not isinstance(value, list):
+            raise ValueError("区域条件格式无效，请重新编辑区域")
+        if not value:
+            raise ValueError("请至少添加一个区域后再生成")
+        inputs["mode.max_iteration"] = len(value)
+
+
 def analyze_graph(graph: dict) -> dict:
     """分析 API 格式工作流，返回插槽与输出节点。"""
     slots: list[dict] = []
@@ -1273,6 +1304,8 @@ def analyze_graph(graph: dict) -> dict:
             elif isinstance(vtype, list):
                 slot["kind"] = "select"
                 slot["options"] = [str(x) for x in vtype]
+            elif ct == "CreateBoundingBoxes" and name == "editor_state":
+                slot["kind"] = "regions"
             elif vtype == "STRING":
                 slot["kind"] = "text"
                 if "text" in name.lower() or "prompt" in name.lower():
@@ -3812,6 +3845,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(graph, dict) or not graph:
                 return self.fail("缺少 API 图（graph）", 400)
             client_id = payload.get("client_id") or PROGRESS_CLIENT
+            try:
+                sync_region_loops(graph)
+            except ValueError as exc:
+                return self.fail(str(exc), 400)
             body = json.dumps({"prompt": graph, "client_id": client_id}).encode("utf-8")
             status, _, raw = comfy_request("POST", "/prompt", body)
             try:

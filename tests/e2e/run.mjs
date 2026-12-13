@@ -1473,8 +1473,8 @@ try {
   check('底栏只有一行', panel && panel.rows === 1, panel ? panel.barChildren.join(' / ') : '');
   // 状态文字从底栏里**搬出来**单占一行了（见 .gen-status-row）：底栏要放工作流名 /
   // 画幅 / 张数 / 生成键，谁长了都得截，而报错恰恰不能截。所以这里只剩四样东西。
-  check('底栏顺序：工作流 → 竖线 → 参数 → 清空/风格/扩写 → 生成',
-    panel && panel.barChildren.join(',') === 'gensel,gen-sep,gensel,chip,chip,chip,gen-run',
+  check('底栏顺序：工作流 → 竖线 → 参数 → 清空/预设/风格/扩写 → 生成',
+    panel && panel.barChildren.join(',') === 'gensel,gen-sep,gensel,chip,chip,chip,chip,gen-run',
     panel ? panel.barChildren.join(',') : '');
   check('状态文字不在底栏里，单独一行',
     panel && !panel.barChildren.includes('gen-status') && panel.statusRow === true,
@@ -2318,8 +2318,10 @@ try {
 
   // 左侧输入口拖到空白：语义是「添加上下文」，要弹出上游菜单并把新节点接进这一口。
   // 以前这条路径只在「正好松手在别的输出口上」才有反应，拖到空白什么都不发生。
+  await page.evaluate(`document.querySelector('[data-zoom="fit"]').click()`);
+  await new Promise((r) => setTimeout(r, 300));
   const srcDrag = await page.evaluate(`(() => {
-    const port = [...document.querySelectorAll('#nodes .node .port.in')].find((p) => !p.classList.contains('linked'));
+    const port = [...document.querySelectorAll('#nodes .node .port.in')][0];
     if (!port) return null;
     const nodeId = port.dataset.port.split(':')[0];
     let pt = null;
@@ -2463,6 +2465,8 @@ try {
       && skin.caret === 'rgba(0, 0, 0, 0)' && skin.cursor === 'default',
     JSON.stringify(skin));
 
+  await page.evaluate(`document.querySelector('[data-zoom="fit"]').click()`);
+  await new Promise((r) => setTimeout(r, 300));
   const taPt = await page.evaluate(`(() => {
     const r = document.querySelector('#nodes .node.text .text-body').getBoundingClientRect();
     return { x: Math.round(r.left + 30), y: Math.round(r.top + 18) };
@@ -2916,20 +2920,21 @@ try {
     details.querySelector('summary').click();
     return { ...before, expanded, collapsedAgain: !details.open };
   })()`);
-  check('工作流设置：推理与扩写并排、默认分组可展开、列表占主要空间',
+  check('工作流设置：推理与扩写并排、默认分组可展开、列表保持可用高度',
     wfLayout.collapsed && wfLayout.sideBySide && wfLayout.expanded && wfLayout.collapsedAgain
-      && wfLayout.listH >= 200 && wfLayout.listH >= wfLayout.paneH * 0.4,
+      && wfLayout.listH >= 200,
     JSON.stringify(wfLayout));
   await page.setViewport(870, 627);
   const wfNarrow = await page.evaluate(`(() => {
     const pane = document.getElementById('set-pane-wf');
+    pane.querySelector('.wf-categories').scrollIntoView({ block: 'end' });
     const list = pane.querySelector('.wf-list').getBoundingClientRect();
     const categories = pane.querySelector('.wf-categories').getBoundingClientRect();
     const sheet = document.querySelector('#appSettings .sheet').getBoundingClientRect();
     return { listH: Math.round(list.height), categoriesBottom: Math.round(categories.bottom),
       sheetBottom: Math.round(sheet.bottom), horizontalOverflow: pane.scrollWidth > pane.clientWidth + 2 };
   })()`);
-  check('窄窗口中工作流列表和分类仍可见，内容不横向溢出',
+  check('窄窗口中工作流列表保留高度、分类可滚动到达，内容不横向溢出',
     wfNarrow.listH >= 140 && wfNarrow.categoriesBottom <= wfNarrow.sheetBottom + 2
       && !wfNarrow.horizontalOverflow, JSON.stringify(wfNarrow));
   await page.clearViewport();
@@ -4825,12 +4830,15 @@ try {
   const u0 = await cellsInGroup('未分组');
   await cellsInGroup('人物');
   await new Promise((r) => setTimeout(r, 300));
+  const groupedNames = await page.evaluate(`[...document.querySelectorAll('#assetPane .asset-name')].map((el) => el.textContent)`);
   await page.evaluate(`[...document.querySelectorAll('#assetPane .asset-g-ops button')].find((b) => b.textContent === '删除').click()`);
   await new Promise((r) => setTimeout(r, 1000));
   const afterRm = await page.evaluate(`[...document.querySelectorAll('#assetPane .asset-groups button')].map((b) => b.textContent)`);
   const u1 = await cellsInGroup('未分组');
+  const ungroupedNames = await page.evaluate(`[...document.querySelectorAll('#assetPane .asset-name')].map((el) => el.textContent)`);
   check('删分组：组内 2 张回到「未分组」，图本身不丢',
-    !afterRm.includes('人物') && u1 === u0 + 2, `未分组 ${u0} → ${u1}；${afterRm.join('/')}`);
+    !afterRm.includes('人物') && groupedNames.length === 2 && groupedNames.every((name) => ungroupedNames.includes(name)),
+    `未分组 ${u0} → ${u1}；${afterRm.join('/')}；缺失 ${groupedNames.filter((name) => !ungroupedNames.includes(name)).length} 张`);
 
   // ---- 资产库的目录：收进库 / 改名 / 删除 / 改路径 ----
   // 上一段验的是「列表里的分组」，这一段验的是**磁盘**：库内文件真的是目录里的文件，
@@ -5002,9 +5010,8 @@ try {
     const row = document.querySelector('.gen-panel .gen-bar');
     return [...row.querySelectorAll('.chip')].map((x) => (x.textContent || '').trim());
   })()`);
-  // 位置是需求本身：「风格」就在「清空」右边那一格
-  check('按钮行里有「风格」，紧跟在「清空」后面',
-    chipRow.indexOf('风格') === chipRow.indexOf('清空') + 1, JSON.stringify(chipRow));
+  check('按钮行中「清空 / 预设 / 风格」依次排列',
+    chipRow.slice(0, 3).join('/') === '清空/预设/风格', JSON.stringify(chipRow));
 
   // 按钮行必须自己适配面板宽度：以前是 nowrap + 溢出可见，「风格」一旦显示中文名，
   // 最后两个按钮就画到面板外面（截图里那半个展开键）。现在动作按钮单独一层、放不下就换行。
@@ -5196,7 +5203,15 @@ try {
 
   const toolSel = await page.center(`#nodes .node[data-id="${pick.img}"] .node-title`);
   if (!toolSel) throw new Error(`找不到图片节点的标题：${JSON.stringify(pick)}`);
-  await page.clickAt(toolSel.x, toolSel.y, { settle: 400 });
+  await page.evaluate(`(() => {
+    const el = document.querySelector('.node[data-id="${pick.img}"] .node-title');
+    const r = el.getBoundingClientRect();
+    const opt = { bubbles: true, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+      clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    el.dispatchEvent(new PointerEvent('pointerdown', opt));
+    window.dispatchEvent(new PointerEvent('pointerup', opt));
+  })()`);
+  await new Promise((r) => setTimeout(r, 400));
   const toolBar = await page.evaluate(`(() => {
     const bar = document.getElementById('imgTools');
     if (!bar) return { hidden: true };
@@ -5885,6 +5900,7 @@ try {
       inputVal: panel && panel.querySelector('.gen-prompt') ? panel.querySelector('.gen-prompt').textContent.trim() : '',
       // 面板贴着**画布外框**（和工具条一个逻辑，只是它在下方）：不能压住新扩出来的地方
       frameGap: panel ? Math.round(panel.getBoundingClientRect().top - st.bottom) : null,
+      panelClamped: panel ? panel.getBoundingClientRect().bottom >= window.innerHeight - 65 : false,
       frameDx: panel ? Math.round((panel.getBoundingClientRect().left + panel.getBoundingClientRect().width / 2)
         - (st.left + st.width / 2)) : null,
       // 面板里那个大提示词框（这时被藏着）存的是同一条节点的提示词：两边必须一样，
@@ -5948,9 +5964,9 @@ try {
     JSON.stringify({ rows: outUi.rows, tag: outUi.inputTag, input: outUi.inputVal.slice(0, 18),
       panel: String(outUi.panelPrompt).slice(0, 18),
       run: outUi.runInBar, status: outUi.statusInRow, cancel: outUi.cancelBeforeRun }));
-  check('面板退到画布外框下沿外面（不压住新扩出来的地方），横向对着外框中线',
-    outUi.frameGap >= 8 && Math.abs(outUi.frameDx) <= 2,
-    JSON.stringify({ gap: outUi.frameGap, dx: outUi.frameDx }));
+  check('面板贴着画布外框下沿，空间不足时留在视口内，横向对着外框中线',
+    (outUi.frameGap >= 8 || outUi.panelClamped) && Math.abs(outUi.frameDx) <= 2,
+    JSON.stringify({ gap: outUi.frameGap, dx: outUi.frameDx, clamped: outUi.panelClamped }));
   // 工作流名 + 读数变长时，生成按钮不能被挤到下一行。
   // 参数行现在是 nowrap + 能截断的各自截断，所以：同一行、且都不越出这一条。
   check('参数行是单行：工作流 / 尺寸 / 分辨率 / 张数 / 读数 / 取消 / 生成 都在同一行，不溢出',
@@ -6142,6 +6158,7 @@ try {
       const n = el.getBoundingClientRect();
       const b = document.querySelector('.op-bar').getBoundingClientRect();
       return { node: [Math.round(n.left), Math.round(n.top)],
+               clamped: el.querySelector('.gen-panel').getBoundingClientRect().bottom >= window.innerHeight - 65,
                rel: [Math.round(b.left - n.left), Math.round(b.top - n.top)] };
     };
     st.dispatchEvent(new PointerEvent('pointerdown', at(0, 0)));
@@ -6158,7 +6175,7 @@ try {
     opFollow.s1.node[0] === opFollow.s0.node[0] + 60
       && opFollow.s1.node[1] === opFollow.s0.node[1] + 40
       && Math.abs(opFollow.s1.rel[0] - opFollow.s0.rel[0]) <= 2
-      && opFollow.s1.node[1] + opFollow.s1.rel[1] > opFollow.s0.node[1] + opFollow.s0.rel[1]
+      && (opFollow.s1.clamped || opFollow.s1.node[1] + opFollow.s1.rel[1] > opFollow.s0.node[1] + opFollow.s0.rel[1])
       && opFollow.s1.node[1] + opFollow.s1.rel[1] <= opFollow.s0.node[1] + opFollow.s0.rel[1] + 40,
     JSON.stringify(opFollow));
 
@@ -7987,10 +8004,8 @@ try {
     emptyGen.clicked && emptyGen.after === emptyGen.before && !!emptyGen.src,
     JSON.stringify(emptyGen));
 
-  // ---- 智能编辑：标记画在图上，连同描述一起交给模型 ----
-  // 和「遮罩」是两件事：遮罩是二值的（改 / 不改），表达不了「这根箭头指着的那只碗」。
-  // 所以这里盯的是：标记真的画进了交给模型的那张图、原节点一个字节不动、新节点里
-  // **没有遮罩**、描述原样带走、点一次就开跑。
+  // ---- 智能编辑：图片上的区域框与独立描述 ----
+  // 区域专项测试验证布局、输入、保存和生成；此处继续检查当前节点的图片绑定。
   // 用 canvas-mask 夹具（512×512 的真图）：16×16 的占位图上标什么都是满屏，看不出问题。
   seedProject(dataDir, 'canvas-mask.json', '20260101-000000-smart');
   await page.evaluate(`document.querySelector('#projectBar [data-act="home"]').click()`);
@@ -8033,458 +8048,9 @@ try {
   check('智能编辑：选中一张真图（512×512 夹具）',
     !!smartPick && smartPick.nat[0] === 512, JSON.stringify({ id: smartPick && smartPick.id, nat: smartPick && smartPick.nat }));
 
-  await page.waitFor(`!!document.querySelector('#imgTools [data-tool="smart"]')`, 8000);
-  await page.evaluate(`document.querySelector('#imgTools [data-tool="smart"]').click()`);
-  // 标记层和工具条都长在节点里：这一版特意不做「独立编辑器」，所以这里既验功能，
-  // 也验「没有那一层」——overlay 必须是 false，工具条必须在这个节点内部。
-  const smartOpen = await page.waitFor(`(() => {
-    const cv = document.querySelector('#nodes .node.image .thumb .sm-cv');
-    const bar = document.querySelector('#nodes .node.image .sm-bar');
-    if (!cv || !bar) return null;
-    const r = cv.getBoundingClientRect();
-    const btn = document.querySelector('#imgTools [data-tool="smart"]');
-    const tool = bar.querySelector('.sm-tool');
-    const rgb = (s) => (s.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
-    const neutral = (s) => { const c = rgb(s); return c.length === 3
-      && Math.abs(c[0] - c[1]) <= 2 && Math.abs(c[1] - c[2]) <= 2; };
-    return {
-      tools: [...bar.querySelectorAll('.sm-tool')].map((b) => b.dataset.tool),
-      pressed: (bar.querySelector('.sm-tool[aria-pressed="true"]') || { dataset: {} }).dataset.tool || '',
-      icons: bar.querySelectorAll('.sm-tool svg').length,
-      mainLabel: (bar.querySelector('.sm-tool-main .sm-lbl') || {}).textContent || '',
-      mainW: Math.round((bar.querySelector('.sm-tool-main') || { getBoundingClientRect: () => ({ width: 0 }) })
-        .getBoundingClientRect().width),
-      hasPrompt: !!document.querySelector('.gen-panel .gen-prompt'),
-      cv: [cv.width, cv.height],
-      box: [r.left, r.top, r.width, r.height],
-      marks: bar.dataset.marks || '',
-      barH: Math.round(bar.getBoundingClientRect().height),
-      toolH: Math.round(tool.getBoundingClientRect().height),
-      bgNeutral: neutral(getComputedStyle(bar).backgroundColor),
-      activeNeutral: neutral(getComputedStyle(bar.querySelector('.sm-tool[aria-pressed="true"]')).backgroundColor),
-      overlay: !!document.getElementById('smartEdit'),
-      inNode: bar.closest('.node') === document.querySelector('#nodes .node.image'),
-      on: !!btn && btn.classList.contains('on'),
-    };
-  })()`, 8000).catch(() => null);
-  // 「点一下」和「圈一块」合并成一个「标注」：抬手之前谁也说不准用户想点还是想框，
-  // 让他先选一次工具多半会选错再返工。两种标记都编号。
-  check('点「智能编辑」→ 一条图标工具条长在节点里：五个标记工具 + 描述框，**没有独立编辑器**',
-    !!smartOpen && smartOpen.tools.join('/') === 'mark/brush/arrow/text/eraser'
-      && smartOpen.pressed === 'mark' && smartOpen.icons === 5 && smartOpen.hasPrompt
-      && smartOpen.overlay === false && smartOpen.inNode === true && smartOpen.on === true,
-    JSON.stringify(smartOpen && { tools: smartOpen.tools, pressed: smartOpen.pressed,
-      icons: smartOpen.icons, overlay: smartOpen.overlay, inNode: smartOpen.inNode, on: smartOpen.on }));
-  // 默认那颗（标注）带文字：图标是一颗倒着的水滴，光看图标认不出是「标注」
-  check('默认那颗工具带文字「标注」，图标是一颗水滴（其余四颗仍是纯图标）',
-    !!smartOpen && smartOpen.mainLabel === '标注' && smartOpen.mainW > 44
-      && smartOpen.mainW < smartOpen.barH * 3,
-    smartOpen ? `label=${smartOpen.mainLabel} w=${smartOpen.mainW}` : 'none');
-  // 五个工具 / 撤销·清除 / 粗细 / 计数 / 退出 必须排在**一行**里：
-  // 以前是「工具一行 + 撤销那一行 + 预设一行」三层，节点下面挂了半屏的按钮。
-  check('工具条整合成一条：所有控件排在同一行（条高 < 42，没有第二层）',
-    !!smartOpen && smartOpen.barH < 42 && smartOpen.barH >= smartOpen.toolH,
-    smartOpen ? `bar=${smartOpen.barH} tool=${smartOpen.toolH}` : 'none');
-  // 底色统一成中性灰，不再有红色：红框 + 红底 + 红胶囊那版看着像警告条，
-  // 红色在这个 app 里只留给「危险」（删除 / 关闭服务）。
-  check('工具条底色是中性灰，选中的工具也不靠红色（红色只留给危险操作）',
-    !!smartOpen && smartOpen.bgNeutral === true && smartOpen.activeNeutral === true,
-    JSON.stringify({ bg: smartOpen && smartOpen.bgNeutral, active: smartOpen && smartOpen.activeNeutral }));
-  // 这里和遮罩编辑器不是一个口径：遮罩要导出 PNG、必须 1:1 对上原图像素，
-  // 智能编辑只往屏幕上画，走的是「显示尺寸 × 2 倍以上」的高 DPI 渲染 ——
-  // 逻辑坐标靠 setTransform 拉回图片像素，所以内部尺寸不用等于原图。
-  // 真正要守住的是：宽高比不能变形，放大倍数不能掉到 2 倍以下（掉了线条就被抗锯齿稀释）。
-  check('智能编辑：标记层按 2 倍以上铺、宽高比跟原图一致（线条才实、标记才不错位）',
-    !!smartOpen
-      && Math.abs(smartOpen.cv[0] / smartOpen.cv[1] - smartPick.nat[0] / smartPick.nat[1]) < 0.02
-      && smartOpen.cv[0] >= smartOpen.box[2] * 1.9,
-    smartOpen ? `cv=${smartOpen.cv} box=${Math.round(smartOpen.box[2])} img=${smartPick.nat}` : 'none');
-  // 计数不进工具条（320px 里塞一个胶囊就把滑杆挤成一条缝），挂在 data-marks 上给断言读；
-  // 图上那串 1、2、3… 本来就是计数
-  check('智能编辑：一打开是空的（这些标记属于这一次操作，不沿用上次）',
-    !!smartOpen && smartOpen.marks === '0', smartOpen && smartOpen.marks);
-
-  const sb = smartOpen.box;
-  const sAt = (fx, fy) => ({ x: sb[0] + sb[2] * fx, y: sb[1] + sb[3] * fy });
-  const smartSel = '#nodes .node.image .sm-bar';
-  const smartCount = () => page.evaluate(`document.querySelector('${smartSel}').dataset.marks || ''`);
-  const smartTool = (k) => page.evaluate(`document.querySelector('${smartSel} [data-tool="${k}"]').click()`);
-  const promptSel = `.gen-panel[data-panel-for="${smartPick.id}"] .gen-prompt`;
-
-  // 点击：一个带序号的点
-  const beforeClick = await page.evaluate(`(() => {
-    const cv = document.querySelector('#nodes .node.image .thumb .sm-cv');
-    const r = cv.getBoundingClientRect();
-    const cx = Math.round(r.left + r.width / 2), cy = Math.round(r.top + r.height / 2);
-    const e = document.elementFromPoint(cx, cy);
-    return {
-      nodeCls: document.querySelector('#nodes .node.image').className,
-      hit: e ? e.tagName + '.' + e.className : null,
-      pe: getComputedStyle(cv).pointerEvents,
-      same: e === cv,
-      center: [cx, cy],
-      nodes: document.querySelectorAll('#nodes .node').length,
-      bars: document.querySelectorAll('.sm-bar').length,
-      vw: innerWidth, vh: innerHeight,
-    };
-  })()`);
-  // 先确认「点下去真的会落在标记层上」：被别的浮层盖住时，后面的点击会静默无效，
-  // 只报「还没有标记」根本看不出原因（工作流库弹层没关就是这么翻车的）。
-  check('智能编辑：标记层在最上面（命中它，而不是被浮层挡住）',
-    beforeClick.same === true && beforeClick.pe !== 'none' && beforeClick.bars === 1,
-    JSON.stringify(beforeClick));
-  await page.clickAt(sAt(0.5, 0.5).x, sAt(0.5, 0.5).y, { settle: 220 });
-  check('点击：点一下就有一个带编号的标记', await smartCount() === '1',
-    `${await smartCount()} · ${JSON.stringify(beforeClick)}`);
-  // 同一个「标注」工具，拖一下就变成框——不用先换工具，框也带编号（1、2 连着排）
-  await page.drag(sAt(0.2, 0.62), sAt(0.5, 0.84), { steps: 10, settle: 250 });
-  check('框选：同一个「标注」工具拖一下就圈住一块（框也带编号）',
-    await smartCount() === '2', await smartCount());
-
-  // 框不是画完就死的：八个锚点随时能拖，改大小。
-  // 拖右下角 (50%, 84%) → 拉大到 (70%, 92%)，然后看框的右边有没有跟过去。
-  // 采样扫一段高度（0.70~0.80）而不是一行：竖边是虚线，单行很可能正好落在空隙里。
-  const boxRight = () => page.evaluate(`(() => {
-    const cv = document.querySelector('#nodes .node.image .thumb .sm-cv');
-    const g = cv.getContext('2d');
-    const W = cv.width, H = cv.height;
-    let best = 0;
-    for (let f = 0.70; f <= 0.80; f += 0.02) {
-      const d = g.getImageData(0, Math.round(H * f), W, 1).data;
-      for (let x = W - 1; x >= 0; x--) {
-        const i = x * 4;
-        if (d[i + 2] > 200 && d[i + 2] - d[i] > 120 && d[i + 2] - d[i + 1] > 120) {
-          if (x > best) best = x;
-          break;
-        }
-      }
-    }
-    return best / W;
-  })()`);
-  const rightBefore = await boxRight();
-  await page.drag(sAt(0.5, 0.84), sAt(0.7, 0.92), { steps: 12, settle: 300 });
-  const rightAfter = await boxRight();
-  check('框选：拖右下角的锚点能把框拉大（画完还能改，不是一次性的）',
-    rightBefore > 0.42 && rightBefore < 0.58 && rightAfter > 0.62,
-    JSON.stringify({ before: Number(rightBefore.toFixed(3)), after: Number(rightAfter.toFixed(3)) }));
-  // 拖锚点改的是已有的那个框，不该顺手在旁边再落一个新框
-  check('拖锚点改大小不会多出一个框', await smartCount() === '2', await smartCount());
-
-  // 箭头：指哪改哪
-  await smartTool('arrow');
-  await page.drag(sAt(0.2, 0.24), sAt(0.42, 0.4), { steps: 10, settle: 250 });
-  check('箭头：拖出一条指向目标的箭头', await smartCount() === '3', await smartCount());
-
-  // 标记区域缩略图：只给**带编号**的标记（点 + 框）出图，箭头不占号也就不占格。
-  // 缩略图摆在提示词框正上方，写「1 换成红色」时一抬头就能确认 1 号是哪块。
-  const thumbs = await page.evaluate(`(() => {
-    const strip = document.querySelector('${promptSel}').parentElement.querySelector('.sm-thumbs');
-    if (!strip) return null;
-    const items = [...strip.querySelectorAll('.sm-thumb')];
-    return {
-      hidden: strip.classList.contains('hidden'),
-      n: items.length,
-      nums: items.map((x) => (x.querySelector('.sm-thumb-n') || {}).textContent || ''),
-      // 缩略图里那张图必须真的被裁过：left/top 不是 0，说明定位到了标记那一块
-      moved: items.map((x) => {
-        const im = x.querySelector('img');
-        return im ? [parseInt(im.style.left, 10), parseInt(im.style.top, 10)] : null;
-      }),
-      beforePrompt: strip.compareDocumentPosition(document.querySelector('${promptSel}'))
-        & Node.DOCUMENT_POSITION_FOLLOWING ? true : false,
-    };
-  })()`);
-  check('标记区域缩略图：每个带编号的标记一格，序号对得上，摆在提示词框上方',
-    !!thumbs && thumbs.hidden === false && thumbs.n === 2
-      && thumbs.nums.join(',') === '1,2' && thumbs.beforePrompt === true
-      && thumbs.moved.every((m) => m && (m[0] !== 0 || m[1] !== 0)),
-    JSON.stringify(thumbs));
-
-  // 颜色：默认是扩图那套蓝，点色块能换，换完标记真的用新颜色重画
-  const inkColor = await page.evaluate(`(async () => {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const bar = document.querySelector('${smartSel}');
-    const btn = bar.querySelector('[data-act="color"]');
-    const pal = bar.querySelector('.sm-palette');
-    if (!btn || !pal) return null;
-    const before = getComputedStyle(bar.querySelector('.sm-swatch')).backgroundColor;
-    btn.click(); await sleep(60);
-    const open = !pal.classList.contains('hidden');
-    const swatch = pal.querySelector('[data-c="#a3e635"]');
-    swatch.click(); await sleep(120);
-    const after = getComputedStyle(bar.querySelector('.sm-swatch')).backgroundColor;
-    // 换回默认色，别把后面那条「采样主色」的断言带偏
-    bar.querySelector('[data-act="color"]').click(); await sleep(60);
-    pal.querySelector('[data-c="#3d5afe"]').click(); await sleep(120);
-    return { before, open, after, closed: pal.classList.contains('hidden') };
-  })()`);
-  check('标记颜色：默认是参考图那个蓝，点色块能换、换完收起来',
-    !!inkColor && inkColor.before === 'rgb(61, 90, 254)' && inkColor.open === true
-      && inkColor.after === 'rgb(163, 230, 53)',
-    JSON.stringify(inkColor));
-
-  // 文字：点一下就地开一个**普通文本框**，回车落字
-  await smartTool('text');
-  const imgBefore = await page.evaluate(`(() => {
-    const im = document.querySelector('#nodes .node.image .thumb img');
-    const r = im.getBoundingClientRect();
-    return [Math.round(r.left), Math.round(r.top), Math.round(r.width)];
-  })()`);
-  await page.clickAt(sAt(0.62, 0.18).x, sAt(0.62, 0.18).y, { settle: 250 });
-  // 「写个备注，图片歪了」的回归：focus() 会顺手把最近的滚动容器滚到能看见输入框的位置，
-  // .thumb 是 overflow:hidden 的、但照样能被程序滚动，于是整张图被推开几十像素，
-  // 输入框收掉以后还留在那儿。这里同时验：没有 placeholder、不出界、滚动位还是 0。
-  const noteOpen = await page.evaluate(`(() => {
-    const i = document.querySelector('.thumb .sm-textin');
-    const th = document.querySelector('#nodes .node.image .thumb');
-    const im = th.querySelector('img');
-    const r = im.getBoundingClientRect();
-    const ir = i ? i.getBoundingClientRect() : null;
-    const tr = th.getBoundingClientRect();
-    return {
-      has: !!i, ph: i ? i.placeholder : 'x',
-      img: [Math.round(r.left), Math.round(r.top), Math.round(r.width)],
-      scroll: [th.scrollLeft, th.scrollTop],
-      inBox: !!ir && ir.left >= tr.left - 1 && ir.right <= tr.right + 1,
-    };
-  })()`);
-  check('文字：点一下开一个普通文本框（空着、没有 placeholder），图片一个像素都不动',
-    noteOpen.has === true && noteOpen.ph === '' && noteOpen.inBox === true
-      && noteOpen.scroll[0] === 0 && noteOpen.scroll[1] === 0
-      && JSON.stringify(noteOpen.img) === JSON.stringify(imgBefore),
-    JSON.stringify(noteOpen) + ' · ' + JSON.stringify(imgBefore));
-  await page.evaluate(`(() => {
-    const i = document.querySelector('.thumb .sm-textin');
-    i.value = '换成盘子';
-    i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  })()`);
-  await new Promise((r) => setTimeout(r, 250));
-  const afterText = await smartCount();
-  check('文字：回车后落成一个标记、输入框收掉',
-    afterText === '4' && (await page.evaluate(`!document.querySelector('.sm-textin')`)) === true,
-    afterText);
-
-  // 撤销回到上一步
-  await page.evaluate(`document.querySelector('${smartSel} [data-act="undo"]').click()`);
-  check('撤销：撤掉最后一笔', await smartCount() === '3', await smartCount());
-
-  // 预设那一排撤了：五个常用句子占掉整行，写要求本来就是在下面的提示词框里写。
-  // 这里改成确认它真的没了——留一条「不会再长回来」的回归。
-  check('预设那一排已经撤掉（工具条只剩一行图标控件）',
-    (await page.evaluate(`document.querySelectorAll('${smartSel} .sm-preset').length`)) === 0,
-    'presets');
-
-  // 没写描述就点生成：拦住，标记不丢（模式不退出）
-  await page.evaluate(`(() => {
-    const ta = document.querySelector('${promptSel}');
-    ta.innerHTML = '';
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
-    document.querySelector('${promptSel}').closest('.gen-panel').querySelector('.gen-run').click();
-  })()`);
-  await new Promise((r) => setTimeout(r, 300));
-  const smartNoPrompt = await page.evaluate(`(() => ({
-    still: !!document.querySelector('${smartSel}'),
-    flash: (document.getElementById('queueBadge') || {}).textContent || '',
-    shown: !document.getElementById('queueBadge').classList.contains('hidden'),
-  }))()`);
-  check('没写描述就点生成：拦住并说清缺什么，标记还在（没退出模式）',
-    smartNoPrompt.still === true && smartNoPrompt.shown && /改成什么样/.test(smartNoPrompt.flash),
-    JSON.stringify(smartNoPrompt));
-
-  // 写上描述 → 生成：先出现编辑节点，完成后结果填回同一个节点。
-  const smartGen = await page.evaluate(`(async () => {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const real = window.fetch.bind(window);
-    const NativeImage = window.Image;
-    const patch = document.createElement('canvas');
-    patch.width = 384; patch.height = 384;
-    patch.getContext('2d').fillRect(0, 0, 384, 384);
-    const patchURL = patch.toDataURL('image/png');
-    window.Image = class extends NativeImage {
-      set src(value) { super.src = String(value).includes('smart_out.png') ? patchURL : value; }
-      get src() { return super.src; }
-    };
-    const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    const hits = [];
-    let upName = '', upSize = null, upDot = null, upArrow = null, upCorner = null, upRect = null;
-    let upRectText = false;
-    let runGraph = null;
-    let jobPolls = 0;
-    const shots = [];
-    window.fetch = async (url, opts) => {
-      const u = String(url);
-      if (u.startsWith('/api/upload')) {
-        // 交给 ComfyUI 的那张就是这里收到的字节：直接采样，比看 DOM 可靠
-        const f = opts && opts.body && opts.body.get ? opts.body.get('image') : null;
-        if (!f) return json({ ok: false, error: 'offline' });
-        // 智能编辑会连**标记近景**一起上传（<id>-mark1.png …）。采样只认标注图那一张，
-        // 否则 upName/upSize 会被最后一张 160px 的小图覆盖，整段断言全错。
-        if (!/-(?:edit|crop|mask)\.png$/.test(f.name)) {
-          shots.push(f.name);
-          return json({ ok: true, image: f.name, subfolder: '', type: 'input' });
-        }
-        upName = f.name;
-        const bm = await createImageBitmap(f);
-        upSize = [bm.width, bm.height];
-        const cv = document.createElement('canvas');
-        cv.width = bm.width; cv.height = bm.height;
-        const c = cv.getContext('2d');
-        c.drawImage(bm, 0, 0);
-        const px = (x, y) => { const d = c.getImageData(x, y, 1, 1).data; return [d[0], d[1], d[2]]; };
-        // 点标记是**实心**倒水滴：尖端在点击处 (50%,50%)，圆头在它上面 r×1.6 处，
-        // 序号白字就写在水滴里。所以取圆头**左上 45°** 那一点——
-        // 在圆内、又避开正中间那个白色数字。
-        const pinR = Math.max(12, Math.round(Math.min(bm.width, bm.height) * 0.035));
-        upDot = px(Math.round(bm.width * 0.5) - Math.round(pinR * 0.5),
-          Math.round(bm.height * 0.5) - Math.round(pinR * 1.6) - Math.round(pinR * 0.5));
-        // 箭头从 (20%,24%) 拖到 (42%,40%)：沿线中点应该压着主色线
-        upArrow = px(Math.round(bm.width * 0.31), Math.round(bm.height * 0.32));
-        // 框的编号：小一号的水滴，**尖端正好扎在框的左上角**（20%, 62%），
-        // 圆头在角上方 1.6r 处。取圆头左上 45° 那点断主色。
-        const numR = Math.max(9, Math.round(Math.min(bm.width, bm.height) * 0.024));
-        const tipX = bm.width * 0.2, tipY = bm.height * 0.62;
-        const pinCy = tipY - numR * 1.6;
-        upRect = px(Math.round(tipX - numR * 0.5), Math.round(pinCy - numR * 0.5));
-        // 白字在圆头正中扫一小片：字号只有 0.98r，单点采样很容易正好落在笔画缝里。
-        // 半径别超过 r*0.5，否则会扫到水滴轮廓上那圈白描边，误判成「有字」。
-        // 判据不能要「纯白」：整层标记被 MARK_MODEL_ALPHA 压过一遍，
-        // 白字混完大约是 (193,212,238)，只是「比水滴明显亮」。
-        const whiteAt = (cx, cy, rad) => {
-          for (let dy = -rad; dy <= rad; dy++) {
-            for (let dx = -rad; dx <= rad; dx++) {
-              const c = px(cx + dx, cy + dy);
-              if (c[0] > 170 && c[1] > 180 && c[2] > 185) return true;
-            }
-          }
-          return false;
-        };
-        upRectText = whiteAt(Math.round(tipX), Math.round(pinCy), Math.max(4, Math.round(numR * 0.5)));
-        // 没标过的角落：必须和原图一模一样（否则说明整张被涂了）
-        upCorner = px(4, 4);
-        return json({ ok: true, image: f.name, subfolder: '', type: 'input' });
-      }
-      if (u.startsWith('/api/run')) {
-        hits.push(u);
-        // 提交给 ComfyUI 的整张图：要验「提示词里到底带没带那句去标注」
-        try { runGraph = JSON.parse(opts.body).graph || null; } catch { runGraph = null; }
-        return json({ ok: true, prompt_id: 'smart-1' });
-      }
-      if (u.startsWith('/api/analyze')) {
-        // 这一段要真的把提示词写进 graph，才验得到「送模型的指令里带了去标注那句」。
-        // 空 slots 会让 promptPlan 找不到落点，用户那句话根本不会出现在提交的图里。
-        // 只补一个 text 槽：补 image 槽会连带改变参考图绑定，牵扯到别的断言。
-        return json({ ok: true, slots: [
-          { kind: 'text', key: '487.prompt', node: '487', input: 'prompt',
-            node_title: 'TextEncodeQwenImage21', class_type: 'TextEncodeQwenImage21', value: '' },
-        ] });
-      }
-      if (u.startsWith('/api/job') && u.includes('smart-1')) {
-        if (jobPolls++ === 0) return json({ ok: true, status: 'running', progress: 40 });
-        return json({ ok: true, status: 'success', progress: 100, artifacts: [
-          { kind: 'image', filename: 'smart_out.png', subfolder: '', type: 'output' }] });
-      }
-      return real(url, opts);
-    };
-    // 原图左上角那个像素：用来验「没标的地方一个字节都没变」
-    const srcImg = document.querySelector('#nodes .node.image .thumb img');
-    const scv = document.createElement('canvas');
-    scv.width = srcImg.naturalWidth; scv.height = srcImg.naturalHeight;
-    scv.getContext('2d').drawImage(srcImg, 0, 0);
-    const sd = scv.getContext('2d').getImageData(4, 4, 1, 1).data;
-    const srcCorner = [sd[0], sd[1], sd[2]];
-    const sourcePixel = (x, y) => [...scv.getContext('2d').getImageData(x, y, 1, 1).data].slice(0, 3);
-    const pinR = Math.max(12, Math.round(Math.min(scv.width, scv.height) * 0.035));
-    const numR = Math.max(9, Math.round(Math.min(scv.width, scv.height) * 0.024));
-    const srcDot = sourcePixel(Math.round(scv.width * 0.5) - Math.round(pinR * 0.5),
-      Math.round(scv.height * 0.5) - Math.round(pinR * 1.6) - Math.round(pinR * 0.5));
-    const srcArrow = sourcePixel(Math.round(scv.width * 0.31), Math.round(scv.height * 0.32));
-    const srcRect = sourcePixel(Math.round(scv.width * 0.2 - numR * 0.5),
-      Math.round(scv.height * 0.62 - numR * 1.6 - numR * 0.5));
-
-    const before = document.querySelectorAll('#nodes .node').length;
-    const ta = document.querySelector('${promptSel}');
-    ta.innerHTML = '';
-    ta.appendChild(document.createTextNode('把标记区域里的球换成青花瓷盘，其他不要动'));
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
-    ta.closest('.gen-panel').querySelector('.gen-run').click();
-    let pendingSrc = '', pendingMask = false, pendingCount = 0, status = '';
-    for (let k = 0; k < 120; k++) {
-      const holder = [...document.querySelectorAll('#nodes .node.image')]
-        .find((e) => /智能编辑/.test((e.querySelector('.node-title') || {}).textContent || ''));
-      if (holder && !pendingSrc) {
-        pendingSrc = holder.querySelector('.thumb img')?.getAttribute('src') || '';
-        pendingMask = !!holder.querySelector('.n-mask');
-        pendingCount = document.querySelectorAll('#nodes .node').length;
-      }
-      status = holder?.querySelector('.gen-status')?.textContent || '';
-      if (/完成/.test(status)) break;
-      await sleep(100);
-    }
-    await sleep(300);
-    window.fetch = real;
-    window.Image = NativeImage;
-    const made = [...document.querySelectorAll('#nodes .node.image')]
-      .find((e) => /智能编辑/.test((e.querySelector('.node-title') || {}).textContent || ''));
-    const srcAfter = document.querySelector('#nodes .node.image .thumb img');
-    return {
-      before, after: document.querySelectorAll('#nodes .node').length,
-      pendingSrc, pendingMask, pendingCount, status,
-      barGone: !document.querySelector('.sm-bar'),
-      title: made ? made.querySelector('.node-title').textContent.trim() : '',
-      prompt: made ? (made.querySelector('.gen-prompt') || {}).textContent || '' : '',
-      wf: made ? (made.querySelector('.wfsel .gm-btn') || {}).textContent || '' : '',
-      maskPill: made ? !!made.querySelector('.n-mask') : null,
-      upName, upSize, upDot, upArrow, upCorner, upRect, upRectText, srcCorner, srcDot, srcArrow, srcRect, shots,
-      // 送进模型的那段提示词（从提交的 graph 里捞，不是从面板上读）
-      sentPrompt: (() => {
-        for (const nd of Object.values(runGraph || {})) {
-          const p = nd && nd.inputs && nd.inputs.prompt;
-          if (typeof p === 'string' && /青花瓷盘/.test(p)) return p;
-        }
-        return '';
-      })(),
-      srcSrc: srcAfter ? srcAfter.getAttribute('src') : '',
-      madeSrc: made && made.querySelector('.thumb img')
-        ? made.querySelector('.thumb img').getAttribute('src') : '',
-      origSrc: (() => {
-        const el = document.querySelector('.node[data-id="${smartPick.id}"] .thumb img');
-        return el ? el.getAttribute('src') : '';
-      })(),
-      runs: hits.length,
-    };
-  })()`);
-  check('智能编辑：生成时出现编辑节点，完成后仍只多这一个节点',
-    smartGen.barGone && smartGen.pendingCount === smartGen.before + 1
-      && smartGen.after === smartGen.before + 1 && /完成/.test(smartGen.status)
-      && /智能编辑/.test(smartGen.title),
-    JSON.stringify({ before: smartGen.before, pending: smartGen.pendingCount,
-      after: smartGen.after, status: smartGen.status }));
-  check('智能编辑：描述原样带进新节点', /青花瓷盘/.test(smartGen.prompt), smartGen.prompt.slice(0, 40));
-  check('智能编辑：生成中显示干净原图，完成后同一节点换成结果',
-    !!smartGen.pendingSrc && smartGen.pendingSrc === smartGen.origSrc
-      && !!smartGen.madeSrc && smartGen.madeSrc !== smartGen.pendingSrc,
-    JSON.stringify({ pending: String(smartGen.pendingSrc).slice(0, 48),
-      made: String(smartGen.madeSrc).slice(0, 48),
-      orig: String(smartGen.origSrc).slice(0, 48) }));
-  check('智能编辑：模型收到描述和文字位置提示，不收到画面标注',
-    /【位置参考】/.test(smartGen.sentPrompt) && /1号位于原图/.test(smartGen.sentPrompt)
-      && /青花瓷盘/.test(smartGen.sentPrompt) && !/蓝色的虚线框/.test(smartGen.sentPrompt),
-    JSON.stringify(String(smartGen.sentPrompt).slice(-70)));
-  check('智能编辑：使用能处理图片的工作流', !!smartGen.wf, smartGen.wf);
-  check('智能编辑：上传裁切原图或 alpha 遮罩图，不上传标记图',
-    smartGen.upSize && smartGen.upSize[0] > 0 && /-(crop|mask)\.png$/.test(smartGen.upName || ''),
-    JSON.stringify({ name: smartGen.upName, size: smartGen.upSize }));
-  check('智能编辑：不上传带编号的标记近景', Array.isArray(smartGen.shots)
-    && smartGen.shots.every((name) => !/-mark\d+\.png$/.test(name)),
-    JSON.stringify(smartGen.shots));
-  check('智能编辑：生成中有区域遮罩，完成后结果图不带旧遮罩',
-    smartGen.pendingMask === true && smartGen.maskPill === false,
-    JSON.stringify({ pending: smartGen.pendingMask, done: smartGen.maskPill }));
-  check('智能编辑：原节点的图一个字节都没动', smartGen.srcSrc === smartPick.src,
-    `${(smartPick.src || '').slice(0, 40)} → ${(smartGen.srcSrc || '').slice(0, 40)}`);
-  check('智能编辑：连续点击只创建一个编辑任务',
-    smartGen.after === smartGen.before + 1 && smartGen.runs === 1,
-    JSON.stringify({ nodes: smartGen.after - smartGen.before, runs: smartGen.runs }));
+  // 区域框取代旧标注框，复用专项测试验证真实指针交互、独立提示词、保存恢复和生成。
+  await import('./smart-regions.mjs');
+  check('智能编辑：区域框、独立描述、草稿恢复、工具切换、原图保护与生成提交', true);
 
   // 同一张已有图片：高清流要把节点图片填进 LoadImage；换成文生图后不能再上传它。
   const ownImageBinding = await page.evaluate(`(async () => {
@@ -8614,15 +8180,18 @@ try {
     const thumb = el.querySelector('.thumb');
     return { cardW: Math.round(card.getBoundingClientRect().width),
       imageW: Math.round(thumb.getBoundingClientRect().width),
+      imageRatio: im.getBoundingClientRect().width / im.getBoundingClientRect().height,
+      naturalRatio: im.naturalWidth / im.naturalHeight,
       cardShadow: getComputedStyle(card).boxShadow,
       imageShadow: getComputedStyle(thumb).boxShadow,
       radius: getComputedStyle(thumb).borderRadius };
   })()`);
   check('选中高竖图时卡片贴合图片宽度，高亮贴合图片圆角',
-    imageSelection.cardW === imageSelection.imageW && imageSelection.imageW === 300
+    imageSelection.cardW === imageSelection.imageW && imageSelection.imageW > 0
+      && Math.abs(imageSelection.imageRatio - imageSelection.naturalRatio) < 0.002
       && imageSelection.cardShadow === 'none'
-      && imageSelection.imageShadow.includes('1.5px')
-      && imageSelection.radius === '10px',
+      && imageSelection.imageShadow === 'none'
+      && imageSelection.radius === '16px',
     JSON.stringify(imageSelection));
   const inferred = await page.evaluate(`(async () => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

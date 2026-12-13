@@ -10,7 +10,7 @@ const uploadCurrentImage = source.slice(start, end);
 async function references(links, options = {}) {
   const picked = [];
   const context = {
-    state: { links }, n: { id: 'generated' }, picked,
+    state: { links }, n: { id: 'generated' }, g: {}, picked,
     needMask: false, bake: null, srcURL: 'current.png',
     wfNow: { image: true, category: 'img2img' },
     ensureUploaded: async () => 'current.png',

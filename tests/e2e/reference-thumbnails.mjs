@@ -211,6 +211,7 @@ try {
   if (await page.evaluate(`document.querySelector('.node[data-id="v"] .n-genon').getAttribute('aria-expanded')==='false'`))
     await page.click('.node[data-id="v"] .n-genon');
   await page.waitFor(`document.querySelector('.node[data-id="v"] .video-reference img')`);
+  await page.evaluate(`document.querySelector('[data-zoom="fit"]').click()`);
   assert.equal(await page.evaluate(`!!document.querySelector('.node[data-id="v"] .video-reference .gen-ref-at')`), true,
     '视频单独上传的参考图也有 @ 按钮');
   await page.evaluate(`(() => {
@@ -235,7 +236,7 @@ try {
   console.log('PASS 文本/图片/视频参考图 @ 按钮、上传参考图、替换选区、放大、保存、拖动及实际工作流引用');
 } catch (error) {
   if (page) {
-    console.log(await page.evaluate(`JSON.stringify({events:window.thumbnailDragEvents,refs:Array.from(document.querySelectorAll('${row} .gen-ref')).map(el=>({id:el.dataset.sourceId,cls:el.className})),errors:window.thumbnailGraphs?.length})`));
+    console.log(await page.evaluate(`JSON.stringify({events:window.thumbnailDragEvents,refs:Array.from(document.querySelectorAll('${row} .gen-ref')).map(el=>({id:el.dataset.sourceId,cls:el.className})),errors:window.thumbnailGraphs?.length, panel:document.querySelector('.node[data-id="v"] .gen-panel')?.textContent, flash:document.querySelector('#queueBadge')?.textContent})`));
     await page.screenshot(path.join(TMP, 'reference-thumbnails-failure.png'));
   }
   throw error;

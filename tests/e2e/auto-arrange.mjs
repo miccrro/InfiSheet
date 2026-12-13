@@ -46,10 +46,19 @@ for (const suffix of ['1', '2']) {
   assert.ok(Math.abs(a.y + a.outY - b.y - b.inY) <= 1, '不同尺寸的左右节点按实际连线端口等高');
 }
 assert.ok(
-  Math.max(alignedChains.left1.y + alignedChains.left1.h, alignedChains.right1.y + alignedChains.right1.h) <
-    Math.min(alignedChains.left2.y, alignedChains.right2.y),
-  '独立链路各占一行，不跨行混排'
+  alignedChains.left2.x > Math.max(alignedChains.left1.x + alignedChains.left1.w, alignedChains.right1.x + alignedChains.right1.w),
+  '独立链路作为整组横向排布，不再强制逐组向下堆叠'
 );
+const fanNodes = [box('source', 0, 0, 620, 380),
+  ...Array.from({ length: 12 }, (_, i) => box('result' + String(i).padStart(2, '0'), 900, i * 600, 620, 380))];
+const fan = verify(fanNodes, fanNodes.slice(1).map(n => ({ from: 'source', to: n.id })));
+const results = fanNodes.slice(1).map(n => fan[n.id]);
+assert.ok(new Set(results.map(n => n.x)).size >= 2, '一对多结果自动分成多列');
+assert.ok(Math.max(...results.map(n => n.y + n.h)) - Math.min(...results.map(n => n.y)) < 12 * 380, '分支不拉成长竖列');
+for (const n of results) assert.ok(n.x >= fan.source.x + fan.source.w + 64, '分支仍排在输入节点右侧');
+const manyChains = Array.from({ length: 9 }, (_, i) => [box('a' + i, 0, i * 700, 620, 380), box('b' + i, 800, i * 700, 620, 380)]).flat();
+const packedChains = verify(manyChains, Array.from({ length: 9 }, (_, i) => ({ from: 'a' + i, to: 'b' + i })));
+assert.ok(new Set(manyChains.filter(n => n.id.startsWith('a')).map(n => packedChains[n.id].x)).size > 1, '多个独立连线组自动排成多列');
 const joined = verify(
   [
     box('s1', 0, 0, 200, 120),

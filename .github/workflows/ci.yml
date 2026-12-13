@@ -37,6 +37,7 @@ jobs:
       - run: npm run check
       - run: python -m tests.pack
       - run: python -m tests.update_worker
+      - run: python -m tests.regions
       - run: npm test
 
   e2e:
@@ -54,6 +55,15 @@ jobs:
       - name: 确认有 Chrome
         run: google-chrome --version || chromium --version
       - run: npm run test:e2e
+      - name: 新增功能专项回归
+        run: |
+          node tests/e2e/regions.mjs
+          node tests/e2e/region-blend.mjs
+          node tests/e2e/prompt-presets.mjs
+          node tests/e2e/blank-size.mjs
+          node tests/e2e/auto-arrange.mjs
+          node tests/e2e/reference-thumbnails.mjs
+          node tests/e2e/video-options.mjs
       - run: npm run test:media
       - name: 失败时保留截图
         if: failure()
