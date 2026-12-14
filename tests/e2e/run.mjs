@@ -7330,13 +7330,14 @@ try {
   check('新节点由原节点连出（连线条数 +1）',
     !!autoImp.after && !!autoImp.before && autoImp.after.links === autoImp.before.links + 1,
     JSON.stringify({ before: autoImp.before, after: autoImp.after }));
+  await page.key('s', { code: 'KeyS', keyCode: 83, modifiers: 2 });
   const groupedResult = await page.evaluate(`(async () => {
     const newId = ${JSON.stringify(autoImp.after.ids || [])}.find((id) => !${JSON.stringify(autoImp.before.ids || [])}.includes(id));
     const gid = ${JSON.stringify(generatedGroupId)};
     const box = document.querySelector('#groups .group[data-gid="' + gid + '"]');
     const pid = localStorage.getItem('infisheet-project');
     let members = [];
-    for (let k = 0; k < 20; k++) {
+    for (let k = 0; k < 100; k++) {
       const saved = await (await fetch('/api/projects/' + pid)).json();
       members = (saved.canvas.groups || []).find((item) => item.id === gid)?.nodeIds || [];
       if (members.includes(newId)) break;
@@ -8455,6 +8456,13 @@ try {
   if (page) await page.close();
   if (chromeCtx) await stopChrome(chromeCtx);
   await server.stop();
+  if (results.some((result) => !result.ok)) {
+    const logFile = path.join(dataDir, 'logs', 'infisheet.log');
+    if (fs.existsSync(logFile)) {
+      const errors = fs.readFileSync(logFile, 'utf8').split('\n').filter(line => line.includes('"level": "error"'));
+      console.log('Server errors:', errors.join('\n'));
+    }
+  }
   rmDir(dataDir);
 }
 

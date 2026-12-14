@@ -38,6 +38,7 @@ jobs:
       - run: python -m tests.pack
       - run: python -m tests.update_worker
       - run: python -m tests.regions
+      - run: python -m tests.project_writes
       - run: npm test
 
   e2e:

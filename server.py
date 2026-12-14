@@ -4246,7 +4246,15 @@ def _write_project_locked(path: Path, canvas: dict, writer: str) -> None:
     tmp = path.with_name(f".{path.name}.{threading.get_ident()}.tmp")
     try:
         tmp.write_text(json.dumps(canvas, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(path)
+        for attempt in range(20):
+            try:
+                tmp.replace(path)
+                break
+            except PermissionError:
+                # Windows readers can briefly hold the destination without delete sharing.
+                if os.name != "nt" or attempt == 19:
+                    raise
+                time.sleep(0.01)
     finally:
         tmp.unlink(missing_ok=True)
 
