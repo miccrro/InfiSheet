@@ -1015,6 +1015,24 @@ body.single-sel .node.selected .gen-panel { display: block; }
   background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
 }
+
+#bar [data-act="update"] { position: relative; }
+#bar [data-act="update"].has-update::after {
+  content: ''; position: absolute; top: 4px; right: 4px;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #409cff);
+}
+#updateSheet {
+  position: fixed; inset: 0; z-index: 100; display: flex;
+  align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.5);
+}
+#updateSheet .sheet { width: 440px; border-radius: 16px; }
+#updateSheet .update-body { padding: 16px; overflow-y: auto; font-size: 13px; color: var(--dim); }
+#updateSheet p { margin: 0 0 12px; }
+#updateSheet .update-notes { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 36vh; overflow-y: auto; }
+#updateSheet .update-notes:empty { display: none; }
+#updateSheet .set-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#updateSheet .set-actions button { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); cursor: pointer; }
+#updateSheet #setUpdateInstall { background: #0a84ff; border-color: #0a84ff; color: white; }
 #helpSheet header { display: flex; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line); }
 #helpSheet header strong { flex: 1; font-size: 13px; }
 #helpSheet header button { border: none; background: transparent; color: var(--dim); }
@@ -2007,6 +2025,10 @@ body.resizing .node-resize { opacity: 1; }
 /* 高度写死：切格、搜索、列表长短都不该让面板跳一下。
    max-height 必须一起写——.sheet 上那条是 78vh，比这里的 90vh 更小，不覆盖就会悄悄把高度压下去 */
 #appSettings .sheet { width: 1040px; max-width: 96vw; height: min(760px, 94vh); max-height: 94vh; }
+#appSettings .settings-header { display: grid; grid-template-columns: 172px 1fr auto; padding: 0; align-items: stretch; }
+#appSettings .settings-header strong { display: flex; align-items: center; padding: 16px 18px; }
+#appSettings .settings-heading { border-right: 1px solid var(--line); }
+#appSettings .settings-header .x { padding: 0 20px; }
 /* 面板本体不滚：滚的是右边那一格，左导航永远在 */
 #appSettings .sheet-body {
   flex: 1; min-height: 0; display: grid; grid-template-columns: 172px 1fr;
@@ -2166,6 +2188,12 @@ body.resizing .node-resize { opacity: 1; }
 #appSettings .set-row input { width: 14px; height: 14px; accent-color: var(--accent); }
 #appSettings .set-sep { height: 1px; background: var(--line); margin: 8px 0 2px; }
 #appSettings .set-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#appSettings #set-pane-about .set-actions { justify-content: flex-end; }
+#appSettings .about-summary { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+#appSettings .about-details { min-width: 0; overflow-wrap: anywhere; }
+#appSettings .about-details .set-tip:first-child { margin-top: 0; }
+#appSettings .about-summary .set-actions { flex-shrink: 0; }
+#appSettings #setCheckUpdateHint { text-align: right; }
 #appSettings .set-actions button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 12px; }
 #appSettings .set-actions button:hover { border-color: var(--accent); color: var(--accent); }
 
@@ -2201,6 +2229,8 @@ body.resizing .node-resize { opacity: 1; }
 #appSettings .wf-defaults summary span { margin-left: 8px; color: var(--faint); }
 #appSettings .wf-defaults[open] #setWfDefault { padding: 2px 10px 10px; }
 #appSettings .wf-media-groups { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0; }
+#appSettings .wf-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+#appSettings .wf-filters .wf-media-groups { flex: 1; }
 #appSettings .wf-media-tab {
   min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
   background: rgba(0, 0, 0, 0.12); color: var(--dim); font: inherit; font-size: 11px; cursor: pointer;
@@ -2760,12 +2790,15 @@ body[data-density="compact"] #projectBar.show-labels .icon.tiny .lbl { display: 
 @media (max-width: 640px) {
   #appSettings .sheet { width: 96vw; }
   #appSettings .sheet-body { grid-template-columns: 112px 1fr; }
+  #appSettings .settings-header { grid-template-columns: 112px 1fr auto; }
   #appSettings .sheet-pane { padding: 12px; }
   .look-section { padding: 12px; }
   .look-options { grid-template-columns: 1fr; }
   .set-choice { flex-wrap: wrap; }
 }
 @media (max-width: 480px) {
+  #appSettings .settings-header { grid-template-columns: auto 1fr auto; }
+  #appSettings .settings-heading { border-right: 0; }
   #appSettings .sheet-body { display: flex; flex-direction: column; }
   #setTabs { flex-direction: row; gap: 4px; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
   #setTabs .tab { flex: 0 0 auto; padding: 8px; white-space: nowrap; }

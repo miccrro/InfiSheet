@@ -57,6 +57,7 @@ jobs:
       - run: npm run test:e2e
       - name: 新增功能专项回归
         run: |
+          node tests/e2e/automatic-updates.mjs
           node tests/e2e/regions.mjs
           node tests/e2e/region-blend.mjs
           node tests/e2e/prompt-presets.mjs

@@ -2879,7 +2879,7 @@ def mcp_install_codex(path: Path) -> dict:
             "entry": entry}
 
 
-def _shutdown_soon(delay: float = 0.4) -> None:
+def _shutdown_soon(delay: float = 0.4, restart: bool = False) -> None:
     """先让响应发出去，再停掉 serve_forever。
 
     顺序不能反：shutdown() 会让 serve_forever 立刻返回、main() 收尾关 socket，
@@ -2899,6 +2899,11 @@ def _shutdown_soon(delay: float = 0.4) -> None:
             pass
         # 还有 ComfyUI 进度 ws 之类的后台线程，正常退出可能被它们拖着；
         # 这是「用户明确要求关掉」的场景，直接结束进程，别留半开的端口。
+        if restart:
+            args = [sys.executable, str(ROOT / "server.py"), *sys.argv[1:]]
+            if "--no-browser" not in args:
+                args.append("--no-browser")
+            os.execv(sys.executable, args)
         os._exit(0)
 
 
@@ -3057,7 +3062,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(resp, ensure_ascii=False).encode("utf-8")
         self._send(200, body, "application/json; charset=utf-8", extra)
 
-    def api_shutdown(self):
+    def api_shutdown(self, restart=False):
         """关闭本地服务（设置面板里的「关闭服务」）。
 
         本地服务没有鉴权，所以这里做一次同源校验：浏览器跨站发 POST 会带 Origin，
@@ -3070,8 +3075,8 @@ class Handler(BaseHTTPRequestHandler):
             self.drain_body()
             return self.fail("跨站请求被拒绝", 403)
         self.drain_body()
-        self.json_out({"ok": True, "stopping": True})
-        threading.Thread(target=_shutdown_soon, daemon=True).start()
+        self.json_out({"ok": True, "stopping": True, "restarting": restart})
+        threading.Thread(target=_shutdown_soon, kwargs={"restart": restart}, daemon=not restart).start()
 
     def api_update_install(self):
         """准备更新包后由独立进程替换文件并重启。"""
@@ -3395,6 +3400,7 @@ class Handler(BaseHTTPRequestHandler):
                                   "defaults": load_wf_defaults(),
                                   "inference_workflow": str(load_settings().get("inference_workflow") or ""),
                                   "expansion_workflow": str(load_settings().get("expansion_workflow") or ""),
+                                  "feature_workflows": load_settings().get("feature_workflows") or {},
                                   "categories": load_categories()})
 
         if path == "/api/wf/defaults":
@@ -3639,6 +3645,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/shutdown":
             return self.api_shutdown()
+        if path == "/api/restart":
+            return self.api_shutdown(restart=True)
 
         if path == "/api/update/install":
             return self.api_update_install()
@@ -4013,6 +4021,30 @@ class Handler(BaseHTTPRequestHandler):
             payload = self.read_json() or {}
             return self.json_out({"ok": True,
                                   "defaults": save_wf_defaults(payload.get("defaults") or {})})
+
+        if path == "/api/settings/features":
+            payload = self.read_json() or {}
+            feature, wf_id = payload.get("feature"), payload.get("workflow", "")
+            if feature not in {"upscale", "cutout", "erase", "detext", "multiangle", "outpaint", "mask", "smart"}:
+                return self.fail("未知功能", 400)
+            if not isinstance(wf_id, str) or (wf_id and not wf_id.startswith("lib:")):
+                return self.fail("工作流 ID 无效", 400)
+            if wf_id:
+                resolved = resolve_workflow_id(wf_id)
+                graph = resolved.get("graph") if isinstance(resolved, dict) else None
+                if resolved.get("id") != wf_id or not isinstance(graph, dict) or not any(
+                    isinstance(node, dict) and node.get("class_type") == "LoadImage" for node in graph.values()
+                ):
+                    return self.fail("请选择包含 LoadImage 的工作流", 400)
+                if feature == "multiangle" and not any(
+                    isinstance(node, dict) and node.get("class_type") == "QwenMultiangleCameraNode"
+                    for node in graph.values()
+                ):
+                    return self.fail("请选择含多角度摄像机节点的工作流", 400)
+            workflows = dict(load_settings().get("feature_workflows") or {})
+            workflows[feature] = wf_id
+            save_settings({"feature_workflows": workflows})
+            return self.json_out({"ok": True, "workflows": workflows})
 
         if path == "/api/settings/inference":
             payload = self.read_json() or {}

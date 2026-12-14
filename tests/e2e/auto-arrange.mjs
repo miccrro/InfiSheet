@@ -194,12 +194,12 @@ try {
     await page.click('#bar [data-act="all-tools"]');
     assert.ok(
       await page.evaluate(
-        `[...document.querySelectorAll('.popmenu button')].some(b => b.textContent === '自动整理节点')`
+        `[...document.querySelectorAll('.popmenu button')].some(b => /整理.*节点/.test(b.textContent))`
       ),
       '更多菜单提供自动整理'
     );
     await page.evaluate(
-      `[...document.querySelectorAll('.popmenu button')].find(b => b.textContent === '自动整理节点').click()`
+      `[...document.querySelectorAll('.popmenu button')].find(b => /整理.*节点/.test(b.textContent)).click()`
     );
   };
   await arrange();
@@ -253,7 +253,7 @@ try {
   }))`);
   assert.ok(
     await page.evaluate(
-      `[...document.querySelectorAll('#canvasContextMenu button')].some(b => b.textContent === '自动整理节点')`
+      `[...document.querySelectorAll('#canvasContextMenu button')].some(b => /整理.*节点/.test(b.textContent))`
     ),
     '空白处右键菜单提供入口'
   );

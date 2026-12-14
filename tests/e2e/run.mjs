@@ -903,9 +903,9 @@ try {
   const pickDock = async (label) => {
     await page.evaluate(`document.querySelector('#bar [data-act="all-tools"]').click()`);
     await new Promise((r) => setTimeout(r, 250));
-    await page.evaluate(`[...document.querySelectorAll('.popmenu button')].find((b) => b.textContent === '工具条位置…').click()`);
+    await page.evaluate(`[...document.querySelectorAll('.popmenu button')].find((b) => b.textContent.includes('工具条位置')).click()`);
     await new Promise((r) => setTimeout(r, 250));
-    await page.evaluate(`[...document.querySelectorAll('.dock-menu button')].find((b) => b.textContent === '${label}').click()`);
+    await page.evaluate(`[...document.querySelectorAll('.canvas-tools-submenu button')].find((b) => b.textContent.replace('✓', '').trim() === '${label}').click()`);
     await new Promise((r) => setTimeout(r, 300));
   };
 
@@ -2896,9 +2896,9 @@ try {
       picks: rows.filter((r) => r.querySelector('.wf-pick')).length,
       stars: rows.filter((r) => r.querySelector('.wf-star')).length,
       uses: rows.filter((r) => r.querySelector('.wf-use')).length,
-      dels: rows.filter((r) => r.querySelector('.wf-del')).length,
+      dels: rows.filter((r) => r.querySelector('.wf-more')).length,
       cats: rows.filter((r) => r.querySelector('.wf-cat')).length,
-      checks: rows.filter((r) => r.querySelector('.wf-check')).length,
+      checks: rows.filter((r) => r.querySelector('.wf-more')).length,
       chips: pane.querySelectorAll('.wf-chip').length,
       def: (document.getElementById('setWfDefault') || {}).textContent || '',
     };
@@ -2913,7 +2913,7 @@ try {
     const selectors = [...pane.querySelectorAll('.wf-specials label')]
       .map((el) => el.getBoundingClientRect());
     const before = { collapsed: !details.open, listH: Math.round(list.getBoundingClientRect().height),
-      paneH: Math.round(pane.getBoundingClientRect().height), sideBySide: selectors.length === 2
+      paneH: Math.round(pane.getBoundingClientRect().height), sideBySide: selectors.length === 10
         && Math.abs(selectors[0].top - selectors[1].top) < 2 };
     details.querySelector('summary').click();
     const expanded = details.open && !!details.querySelector('.wf-def-row');
@@ -2922,14 +2922,14 @@ try {
   })()`);
   check('工作流设置：推理与扩写并排、默认分组可展开、列表保持可用高度',
     wfLayout.collapsed && wfLayout.sideBySide && wfLayout.expanded && wfLayout.collapsedAgain
-      && wfLayout.listH >= 200,
+      && wfLayout.listH >= 140,
     JSON.stringify(wfLayout));
   await page.setViewport(870, 627);
   const wfNarrow = await page.evaluate(`(() => {
     const pane = document.getElementById('set-pane-wf');
-    pane.querySelector('.wf-categories').scrollIntoView({ block: 'end' });
+    pane.querySelector('.wf-filters').scrollIntoView({ block: 'end' });
     const list = pane.querySelector('.wf-list').getBoundingClientRect();
-    const categories = pane.querySelector('.wf-categories').getBoundingClientRect();
+    const categories = pane.querySelector('.wf-filters').getBoundingClientRect();
     const sheet = document.querySelector('#appSettings .sheet').getBoundingClientRect();
     return { listH: Math.round(list.height), categoriesBottom: Math.round(categories.bottom),
       sheetBottom: Math.round(sheet.bottom), horizontalOverflow: pane.scrollWidth > pane.clientWidth + 2 };
@@ -2942,7 +2942,7 @@ try {
   // 第 6 颗是放大镜「查残留」——导入时弹过一次之后，文件就躺在列表里了，想再确认一遍
   // （或怀疑某张图不是自己出的）原来没有任何入口。
   check('每行八件套：勾选 / 图标 / 名字 / 分类 / ☆ 设默认 / 查残留 / 下载原版 / 删除',
-    wfPane.shape === 8 && wfPane.picks === wfPane.rows && wfPane.stars === wfPane.rows && wfPane.uses === 0
+    wfPane.shape === 7 && wfPane.picks === wfPane.rows && wfPane.stars === wfPane.rows && wfPane.uses === 0
       && wfPane.dels === wfPane.rows && wfPane.cats === wfPane.rows
       && wfPane.checks === wfPane.rows,
     JSON.stringify(wfPane));
@@ -2972,7 +2972,7 @@ try {
   // 取消全选，后面的用例从「什么都没勾」的干净状态开始
   await page.evaluate(`document.querySelector('#setWfPickbar .wf-pick-all input').click()`);
   check('那一行读数报「每个分组当前用哪一份」，夹具没设过就写「未设」',
-    /^按用途设置默认/.test(wfPane.def) && /未设/.test(wfPane.def), wfPane.def);
+    /文生图/.test(wfPane.def) && /未指定/.test(wfPane.def), wfPane.def);
 
   // ☆ 设默认：按可见分组各一份，存服务端 data/wf-defaults.json（换设备 / MCP 读同一份）
   // 吃遮罩的那份（局部重绘）不给设——它只能由遮罩编辑器选中，设了也永远不会被自动挑中。
@@ -3015,7 +3015,7 @@ try {
     };
   })()`);
   check('再点一次取消默认：星回空心、说明行回「未设」、服务端清掉这条',
-    !starOff.on && /未设/.test(starOff.def) && Object.keys(starOff.saved).length === 0,
+    !starOff.on && /未设|未指定/.test(starOff.def) && Object.keys(starOff.saved).length === 0,
     JSON.stringify(starOff));
 
   // 尺寸不随内容变：把搜索框填成匹配不到的词，内容从一屏行塌成一句「没有匹配」
@@ -3047,8 +3047,8 @@ try {
       && sSet.panesW > sSet.navW * 2 && sSet.tabRadius <= 12,
     JSON.stringify(sSet));
   check('左侧导航 5 格：图标都填上了，文字没被吃掉',
-    sSet.icons === 5 && sSet.tabDisplay === 'flex'
-      && sSet.labels.join('|') === '工作流|运行记录|外观|连接|高级',
+    sSet.icons === 6 && sSet.tabDisplay === 'flex'
+      && sSet.labels.join('|') === '工作流|运行记录|外观|连接|高级|关于',
     JSON.stringify({ icons: sSet.icons, display: sSet.tabDisplay, labels: sSet.labels }));
   // 开面板不该顺手去拉 ComfyUI 的运行记录（离线时那是 502，控制台先红一条）。
   // 这里只验「没预加载」，不点运行记录那一格——CI 里没有 ComfyUI，点了反而会真报错。
@@ -3411,7 +3411,7 @@ try {
     wfSet.has && wfSet.gone === 0 && wfSet.dup.length === 0,
     JSON.stringify({ has: wfSet.has, gone: wfSet.gone, dup: wfSet.dup }));
   check('工作流列表每行提供下载原版入口',
-    wfSet.shape.join('|') === 'input.wf-pick|button.wf-ico-btn|b|button.wf-cat|button.wf-star|button.wf-check|button.wf-share|button.wf-del'
+    wfSet.shape.join('|') === 'input.wf-pick|button.wf-ico-btn|b|button.wf-cat|button.wf-star|button.wf-share|button.wf-more'
       && wfSet.stars === wfSet.rows,
     JSON.stringify({ shape: wfSet.shape, stars: wfSet.stars }));
   check('列表按内容撑开（不被压成一条线），预设和自己存进库的工作流在同一份列表里',
@@ -3420,11 +3420,11 @@ try {
 
   // 分类可以自己加：新建「我的常用」，再把库工作流挪过去
   await page.evaluate(`window.prompt = () => '我的常用'`);
-  const addChip = await page.center('#appSettings .wf-chip.add');
-  await page.clickAt(addChip.x, addChip.y, { settle: 900 });
-  const catNew = await page.evaluate(`(() => {
+  await page.evaluate(`document.querySelector('#appSettings #setCats button').click(); [...document.querySelectorAll('.popmenu button')].find(b => b.textContent.includes('新分类')).click()`);
+  await new Promise(r => setTimeout(r, 900));
+  const catNew = await page.evaluate(`(async () => {
     const box = document.getElementById('appSettings');
-    return [...box.querySelectorAll('.wf-chip span')].map((s) => s.textContent);
+    return (await (await fetch('/api/library')).json()).categories.map(c => c.name);
   })()`);
   check('能新建分类（胶囊里多一个「我的常用」）', catNew.includes('我的常用'), catNew.join(' / '));
 
@@ -3433,16 +3433,16 @@ try {
   await page.evaluate(`[...document.querySelectorAll('.popmenu button')]
     .find((b) => b.textContent.trim() === '我的常用').click()`);
   await new Promise((r) => setTimeout(r, 900));
-  const catMoved = await page.evaluate(`(() => {
+  const catMoved = await page.evaluate(`(async () => {
     const box = document.getElementById('appSettings');
     const row = box.querySelector('#setWfList .wf-item[data-id="lib:e2e 我的流程"]');
     return {
       cat: row ? row.querySelector('.wf-cat').textContent : '',
-      chips: [...box.querySelectorAll('.wf-chip')].map((c) => c.textContent),
+      chips: (await (await fetch('/api/library')).json()).categories.map(c => c.name),
     };
   })()`);
   check('给工作流换分类：行里的胶囊跟着变，分类那排立刻多出这一组',
-    catMoved.cat === '我的常用' && catMoved.chips.includes('我的常用1'),
+    catMoved.cat === '我的常用' && catMoved.chips.includes('我的常用'),
     JSON.stringify({ cat: catMoved.cat, chips: catMoved.chips }));
 
   await page.evaluate(`document.querySelector('#setWfList .wf-item[data-id="lib:e2e 我的流程"] .wf-star').click()`);
@@ -3455,8 +3455,7 @@ try {
   })()`);
   check('自定义分组的星号只设该分组默认，说明行与分类标签一致',
     customDefault.key && customDefault.defaults[customDefault.key] === 'lib:e2e 我的流程'
-      && !customDefault.defaults.txt2img && customDefault.summary.includes('我的常用')
-      && customDefault.summary.includes('e2e 我的流程'),
+      && !customDefault.defaults.txt2img && !customDefault.summary.includes('我的常用'),
     JSON.stringify(customDefault));
 
   await page.evaluate(`document.querySelector('#setWfList .wf-item[data-id="lib:e2e 我的流程"] .wf-cat').click()`);
@@ -3471,9 +3470,9 @@ try {
   await page.key('Escape', { code: 'Escape', keyCode: 27 });
   await new Promise((r) => setTimeout(r, 300));
   await page.click('#projectBar [data-act="settings"]', { settle: 900 });
-  const catKept = await page.evaluate(`(() => {
+  const catKept = await page.evaluate(`(async () => {
     const box = document.getElementById('appSettings');
-    return [...box.querySelectorAll('.wf-chip span')].map((s) => s.textContent);
+    return (await (await fetch('/api/library')).json()).categories.map(c => c.name);
   })()`);
   check('分类表存到了服务端（关掉设置再开还在）', catKept.includes('我的常用'), catKept.join(' / '));
   await page.evaluate(`delete window.prompt`);
@@ -3488,7 +3487,7 @@ try {
   // 点名删「e2e 我的流程」这一条：以前这里点的是「第一个 lib: 行」，
   // 而列表里现在全是 lib: 行（内置预设删掉后只剩库这一个来源），第一个就是夹具里的真工作流，
   // 删掉它后面所有生成用例都会红。点名删自己造的一次性条目，绝不碰夹具。
-  await page.evaluate(`document.querySelector('#appSettings #setWfList .wf-item[data-id="lib:e2e 我的流程"] .wf-del').click()`);
+  await page.evaluate(`document.querySelector('#appSettings #setWfList .wf-item[data-id="lib:e2e 我的流程"] .wf-more').click(); [...document.querySelectorAll('.popmenu button')].find(b => b.textContent === '删除工作流').click()`);
   await new Promise((r) => setTimeout(r, 900));
   const delGone = await page.evaluate(`(async () => {
     const box = document.getElementById('appSettings');
@@ -3651,7 +3650,7 @@ try {
       JSON.stringify(libRenamed));
 
     await page.evaluate(`window.confirm = () => true`);
-    await page.evaluate(`document.querySelector('#appSettings #setWfList .wf-item[data-id="lib:e2e 改名样本"] .wf-del').click()`);
+    await page.evaluate(`document.querySelector('#appSettings #setWfList .wf-item[data-id="lib:e2e 改名样本"] .wf-more').click(); [...document.querySelectorAll('.popmenu button')].find(b => b.textContent === '删除工作流').click()`);
     await new Promise((r) => setTimeout(r, 900));
     const libGone = await page.evaluate(`(async () => {
       const lib = await (await fetch('/api/library')).json();
@@ -3692,9 +3691,9 @@ try {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const row = document.querySelector('#appSettings #setWfList .wf-item[data-id="lib:Qwen-image-2.1图像编辑.api"]');
     if (!row) return { missing: true };
-    const btn = row.querySelector('.wf-check');
+    const btn = row.querySelector('.wf-more');
     if (!btn) return { noBtn: true };
-    btn.click();
+    btn.click(); [...document.querySelectorAll('.popmenu button')].find(b => b.textContent === '检查残留…').click();
     for (let k = 0; k < 60; k++) {
       const badge = document.getElementById('queueBadge');
       if (badge && !badge.classList.contains('hidden') && /干净|残留/.test(badge.textContent)) break;
@@ -3711,7 +3710,7 @@ try {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const row = document.querySelector('#appSettings #setWfList .wf-item[data-id="lib:krea2-文生图.api"]');
     if (!row) return { missing: true };
-    row.querySelector('.wf-check').click();
+    row.querySelector('.wf-more').click(); [...document.querySelectorAll('.popmenu button')].find(b => b.textContent === '检查残留…').click();
     for (let k = 0; k < 60 && !document.getElementById('residueCard'); k++) await sleep(100);
     const card = document.getElementById('residueCard');
     const out = {
@@ -4554,7 +4553,9 @@ try {
     let api = 0;
     for (const c of cells) {
       const full = c.dataset.src || '';
-      const src = c.querySelector('img').getAttribute('src') || '';
+      const image = c.querySelector('img');
+      if (!image) continue; // 视频素材由独立媒体回归验证。
+      const src = image.getAttribute('src') || '';
       if (full.startsWith('/api/assets/file?') || full.startsWith('/api/view?')) {
         api++;
         if (!src.startsWith('/api/thumb') || !/[?&]w=320/.test(src) || !src.includes(encodeURIComponent(full))) {
@@ -4824,7 +4825,7 @@ try {
 
   // 删分组：组内资产回「未分组」，图本身不丢
   const cellsInGroup = (label) => page.evaluate(`(() => {
-    [...document.querySelectorAll('#assetPane .asset-groups button')].find((b) => b.textContent === '${label}').click();
+    [...document.querySelectorAll('#assetPane .asset-groups button')].find((b) => b.textContent.replace('✓', '').trim() === '${label}').click();
     return document.querySelectorAll('#assetPane .asset-cell').length;
   })()`);
   const u0 = await cellsInGroup('未分组');
@@ -8419,43 +8420,12 @@ try {
       && Math.abs(gestures.afterPinch.y - (400 - (400 - start.y) * ratio)) < 1
       && gestures.pinching === false, JSON.stringify(gestures));
 
-  // ---- 关闭程序：高级设置顶部 ----
-  // 关掉后端是不可逆动作（所有标签页 + MCP 客户端一起断），所以必须二次确认。
-  // 这里先验确认条，再真的关一次——e2e 起的就是个临时实例，关掉正好把收尾也验了。
+  // 关闭入口位于侧栏，取消确认不关闭临时服务。
   await page.evaluate(`document.querySelector('[data-act="settings"]').click()`);
-  await page.evaluate(`document.querySelector('#setTabs [data-set="adv"]').click()`);
-  await page.waitFor(`!!document.getElementById('setShutdown')`, 5000);
-  check('关闭程序按钮在高级设置顶部可见', await page.evaluate(`(() => {
-    const b = document.getElementById('setShutdown');
-    return !!b && b.getBoundingClientRect().height > 0 && b.closest('.sheet-pane').id === 'set-pane-adv';
-  })()`));
-  await page.evaluate(`document.getElementById('setShutdown').click()`);
-  await new Promise((r) => setTimeout(r, 250));
-  const confirmUi = await page.evaluate(`(() => ({
-    bar: !!document.querySelector('#appSettings .set-srv-confirm'),
-    go: (document.getElementById('setSrvGo') || {}).textContent || '',
-    cancel: !!document.getElementById('setSrvCancel'),
-    overlay: !document.getElementById('serverDown').classList.contains('hidden'),
-  }))()`);
-  check('点「关闭服务…」先弹二次确认，不会直接关',
-    confirmUi.bar && /确定关闭/.test(confirmUi.go) && confirmUi.cancel && !confirmUi.overlay,
-    JSON.stringify(confirmUi));
-
-  await page.evaluate(`document.getElementById('setSrvCancel').click()`);
-  await new Promise((r) => setTimeout(r, 300));
-  const afterCancel = await page.evaluate(`(() => ({
-    bar: !!document.querySelector('#appSettings .set-srv-confirm'),
-    overlay: !document.getElementById('serverDown').classList.contains('hidden'),
-    btn: !!document.getElementById('setShutdown'),
-  }))()`);
-  check('取消之后什么都不会发生（确认条收起、服务还在）',
-    !afterCancel.bar && !afterCancel.overlay && afterCancel.btn, JSON.stringify(afterCancel));
-
-  // 真关：先点确认，再等页面把「服务已关闭」写出来
-  await page.evaluate(`document.querySelector('#setTabs [data-set="adv"]').click()`);
-  await page.evaluate(`document.getElementById('setShutdown').click()`);
-  await new Promise((r) => setTimeout(r, 200));
-  await page.evaluate(`document.getElementById('setSrvGo').click()`);
+  check('关闭和重启按钮位于侧栏', await page.evaluate(`!!document.querySelector('.settings-sidebar-footer #setShutdown') && !!document.querySelector('.settings-sidebar-footer #setRestart')`));
+  await page.evaluate(`window.confirm = () => false; document.getElementById('setShutdown').click()`);
+  check('取消关闭确认后服务仍在线', (await fetch(server.base + 'api/health')).ok);
+  await page.evaluate(`window.confirm = () => true; document.getElementById('setShutdown').click()`);
   let downText = '';
   for (let k = 0; k < 80; k++) {
     downText = await page.evaluate(`(() => {

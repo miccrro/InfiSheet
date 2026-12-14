@@ -30,6 +30,7 @@
     wfDefaults: {},                                          // 能力分类 → 默认工作流 id（服务端存）
     inferenceWorkflow: '',                                   // 推理按钮专用工作流（全局设置）
     expansionWorkflow: '',                                   // 文本扩写工作流（全局设置）
+    featureWorkflows: {},
     name: '未命名画布',
     snap: false,
     linksHidden: false,
@@ -320,6 +321,7 @@
 
   /* ---------------- 视图 ---------------- */
   function applyView() {
+    closeCanvasToolsOnViewChange();
     const { x, y, k } = state.view;
     const zb = document.getElementById('zoomBtn');
     if (zb) zb.textContent = `${Math.round(k * 100)}%`;
@@ -1196,7 +1198,7 @@
   // 得写在设置面板上，而不是让用户自己推。
   const CAT_USES = {
     txt2img: '新建图片节点',
-    img2img: '抠图 / 擦除 / 去字',
+    img2img: '图像编辑默认',
     upscale: '高清放大',
     video: '视频生成',
     audio: '音频生成',
@@ -1423,12 +1425,13 @@
         categories: lib.categories || [],
       };
       // 默认工作流按可见分组各一份，跟列表同一份响应回来
-      state.wfDefaults = lib.defaults || {};
+      if (!specialSettingsSaving) state.wfDefaults = lib.defaults || {};
       // 这两个下拉是「点完立刻存」的单选值。保存请求还没回来时，别拿刷新前的旧响应
       // 把用户刚选的项顶回空白（设置面板随后重画会照着 state 还原）。
       if (!specialSettingsSaving) {
         state.inferenceWorkflow = lib.inference_workflow || '';
         state.expansionWorkflow = lib.expansion_workflow || '';
+        state.featureWorkflows = lib.feature_workflows || {};
       }
     } catch { /* 拉不到就沿用旧值 */ }
     if (!state.nodes.length) renderCapRow();
@@ -2064,7 +2067,6 @@
           ${row('异常', e.type)}
           ${row('消息', e.message, 'msg')}
           ${e.hint ? `<p class="rs-note">建议：${esc(e.hint)}</p>` : ''}
-          <p class="rs-note">这条也会进「运行记录」，队列面板里能翻到同一条。</p>
         </div>
         <footer class="rs-foot">
           <button type="button" class="err-close">关闭</button>
@@ -3226,29 +3228,7 @@
     state.dockSide = side;
     try { localStorage.setItem('infisheet-dock-side', side); } catch { /* noop */ }
     applyDockSide();
-  }
-  function openDockMenu(anchor) {
-    closePopMenu();
-    const menu = document.createElement('div');
-    menu.className = 'popmenu dock-menu';
-    menu.onpointerdown = (ev) => ev.stopPropagation();
-    const head = document.createElement('div');
-    head.className = 'popmenu-title';
-    head.textContent = '工具条位置';
-    menu.appendChild(head);
-    DOCK_SIDES.forEach(([key, label]) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.dataset.dock = key;
-      b.textContent = label;
-      b.classList.toggle('active', state.dockSide === key);
-      b.onclick = (ev) => { ev.stopPropagation(); setDockSide(key); closePopMenu(); };
-      menu.appendChild(b);
-    });
-    document.body.appendChild(menu);
-    placePopMenu(menu, anchor);
-    popAnchor = anchor;
-    armPopClose(anchor);
+    flash(`工具条已移到${DOCK_SIDES.find(([key]) => key === side)[1]}`);
   }
 
   /* ---------------- 风格（Krea2 的 397 个预设） ----------------
@@ -3594,7 +3574,7 @@
         </div>
         <div class="be-body"></div>
         <div class="be-foot">
-          <span class="be-tip">这是同一块面板，改动实时写回画布 · Esc 关闭</span>
+          <span class="be-tip">Esc 关闭</span>
           <button type="button" class="be-done">完成</button>
         </div>
       </div>`;
@@ -6706,7 +6686,7 @@
           </div>
           </details>
           <p class="asset-hint">
-            <span class="asset-hint-t">单击选中 · 拖到画布放入 · 双击看大图 · 「选择」里能收进库、移动、删除</span>
+            <span class="asset-hint-t">拖到画布放入 · 双击预览</span>
             <button type="button" class="asset-restore"></button>
           </p>        </div>
       </aside>`;
@@ -7231,7 +7211,9 @@
     wfPicked.forEach((f) => { if (!libFiles.has(f)) wfPicked.delete(f); });
     const inferenceSelect = box.querySelector('#setInferenceWf');
     if (inferenceSelect) {
-      inferenceSelect.replaceChildren(new window.Option('自动识别「推理」工作流', ''));
+      const autoInference = opts.find((o) => o.image && `${o.label} ${o.file}`.includes('推理'))
+        || opts.find((o) => o.image && `${o.label} ${o.file}`.includes('反推'));
+      inferenceSelect.replaceChildren(new window.Option(autoInference ? `自动 · ${autoInference.label}` : '自动 · 无可用工作流', ''));
       opts.filter((o) => o.image).forEach((o) => {
         inferenceSelect.add(new window.Option(o.label, o.id));
       });
@@ -7263,7 +7245,8 @@
     }
     const expansionSelect = box.querySelector('#setExpansionWf');
     if (expansionSelect) {
-      expansionSelect.replaceChildren(new window.Option('自动识别「扩写」工作流', ''));
+      const autoExpansion = opts.find((o) => !o.image && `${o.label} ${o.file}`.includes('扩写'));
+      expansionSelect.replaceChildren(new window.Option(autoExpansion ? `自动 · ${autoExpansion.label}` : '自动 · 无可用工作流', ''));
       opts.filter((o) => !o.image).forEach((o) => expansionSelect.add(new window.Option(o.label, o.id)));
       if (state.expansionWorkflow && !opts.some((o) => o.id === state.expansionWorkflow)) {
         expansionSelect.add(new window.Option('已删除的工作流，请重新选择', state.expansionWorkflow));
@@ -7292,12 +7275,39 @@
       };
     }
 
+    box.querySelectorAll('[data-feature-workflow]').forEach((select) => {
+      const key = select.dataset.featureWorkflow;
+      const candidates = opts.filter((o) => o.image && !(o.kinds || []).includes('video')
+        && (key !== 'upscale' || o.category === 'upscale'));
+      const automatic = opts.find((o) => o.id === automaticFeatureWorkflow(key));
+      const autoLabel = ['smart', 'outpaint'].includes(key) ? '自动 · 跟随当前图片工作流'
+        : automatic ? `自动 · ${automatic.label}` : '自动 · 无可用工作流';
+      select.replaceChildren(new window.Option(autoLabel, ''));
+      candidates.forEach((o) => select.add(new window.Option(o.label, o.id)));
+      const current = state.featureWorkflows[key] || '';
+      if (current && !candidates.some((o) => o.id === current)) select.add(new window.Option('工作流不可用，请重新选择', current));
+      select.value = current;
+      select.onchange = async () => {
+        const previous = state.featureWorkflows[key] || '';
+        select.disabled = true;
+        specialSettingsSaving += 1;
+        try {
+          const result = await api('/api/settings/features', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ feature: key, workflow: select.value }) });
+          if (!result.ok) throw new Error(result.error || '保存失败');
+          state.featureWorkflows = result.workflows;
+          flash('功能工作流已保存');
+        } catch (err) { select.value = previous; flash(err.message); }
+        finally { select.disabled = false; specialSettingsSaving -= 1; }
+      };
+    });
+
     // ---- 每个可见分组当前用的是哪一份 ----
     // 「未设」不能只是一段灰字：用户设了别的分类的默认，却以为这一份也该生效，
     // 结果新建节点还是空的（真机反馈）。所以这里一行一个分类，写清「它管的是哪件事」，
     // 值那颗芯片可点——点一下就只看该分类的候选，挑 ☆ 时不用自己认哪份是文生图。
     if (defEl) {
-      const groups = cats.filter((c) => c.id !== 'video' && opts.some((o) => o.group === c.id))
+      const groups = cats.filter((c) => ['txt2img', 'img2img', 'audio'].includes(c.id) && opts.some((o) => o.group === c.id))
         .map((c) => ({ ...c, key: c.id, use: CAT_USES[c.id] || '手动选择', options: opts.filter((o) => o.group === c.id) }));
       VIDEO_TYPE_OPTIONS.forEach((type) => {
         const candidates = opts.filter((o) => (o.kinds || []).includes('video') && videoWorkflowType(o) === type.id);
@@ -7310,51 +7320,50 @@
       if (!opts.length) {
         defEl.textContent = '还没有可用的工作流，点上面的「导入工作流…」加一个。';
       } else {
-        const head = document.createElement('span');
-        head.className = 'wf-def-head';
-        head.textContent = '按用途设置默认（视频按类型分别设置；点 ☆ 可更换）';
-        defEl.appendChild(head);
         const grid = document.createElement('div');
         grid.className = 'wf-def-grid';
         groups.forEach((c) => {
-          const hit = c.options.find((o) => o.id === wfDefaultId(c.key));
-          const use = c.use;
-          const row = document.createElement('div');
-          row.className = 'wf-def-row' + ((c.videoType
-            ? setWfVideoTypeOnly === c.videoType : setWfOnly === c.id) ? ' only' : '');
-
-          const nm = document.createElement('span');
-          nm.className = 'wf-def-cat';
-          nm.textContent = c.name;
-
-          const useEl = document.createElement('span');
-          useEl.className = 'wf-def-use';
-          useEl.textContent = use;
-
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'wf-def' + (hit ? ' on' : ' miss');
-          btn.textContent = hit ? hit.label : '未设 · 点这里选';
-          btn.title = hit
-            ? `「${c.name}」的默认是「${hit.label}」。${use}。点一下筛选候选工作流`
-            : `「${c.name}」还没设默认。点一下看这一组有哪些候选`;
-          btn.onclick = () => {
-            if (c.videoType) {
-              setWfVideoTypeOnly = setWfVideoTypeOnly === c.videoType ? '' : c.videoType;
-              setWfOnly = '';
-              setWfMediaOnly = setWfVideoTypeOnly ? 'video' : '';
-            } else {
-              setWfOnly = setWfOnly === c.id ? '' : c.id;
-              setWfVideoTypeOnly = '';
-              setWfMediaOnly = '';
+          const current = wfDefaultId(c.key) || '';
+          const row = document.createElement('label');
+          row.className = 'wf-def-row';
+          const name = document.createElement('span');
+          name.className = 'wf-def-cat';
+          name.textContent = c.name;
+          const select = document.createElement('select');
+          select.setAttribute('aria-label', `${c.name}默认工作流`);
+          select.replaceChildren(new window.Option('未指定', ''));
+          c.options.forEach((o) => select.add(new window.Option(o.label, o.id)));
+          if (current && !c.options.some((o) => o.id === current)) {
+            select.add(new window.Option('工作流不可用，请重新选择', current));
+          }
+          select.value = current;
+          select.onchange = async () => {
+            const controls = [...defEl.querySelectorAll('select')];
+            controls.forEach((control) => { control.disabled = true; });
+            specialSettingsSaving += 1;
+            const previous = state.wfDefaults;
+            const next = { ...previous };
+            if (select.value) next[c.key] = select.value; else delete next[c.key];
+            state.wfDefaults = next;
+            try {
+              const result = await api('/api/wf/defaults', {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ defaults: next }),
+              });
+              if (!result.ok) throw new Error(result.error || '保存失败');
+              state.wfDefaults = result.defaults || next;
+              flash('默认工作流已保存');
+            } catch (err) {
+              state.wfDefaults = previous;
+              select.value = current;
+              flash(err.message);
+            } finally {
+              specialSettingsSaving -= 1;
+              controls.forEach((control) => { control.disabled = false; });
+              renderSetWorkflows(box);
             }
-            renderSetWorkflows(box);
-            flash(setWfOnly || setWfVideoTypeOnly
-              ? `只看「${c.name}」：点行里的 ☆ 设为这一组的默认`
-              : '已显示全部工作流');
           };
-
-          row.append(nm, useEl, btn);
+          row.append(name, select);
           grid.appendChild(row);
         });
         defEl.appendChild(grid);
@@ -7485,15 +7494,6 @@
         star.onclick = (ev) => { ev.stopPropagation(); setWfDefault(o, !o.isDefault); };
       }
 
-      // 「查残留」：导入那一刻弹过一次之后，文件就躺在列表里了，想再确认一遍没别的入口。
-      // 图标用放大镜（和「搜索」同一颗）：它做的确实是「把这幅图翻一遍」这件事。
-      const chk = document.createElement('button');
-      chk.type = 'button';
-      chk.className = 'wf-check';
-      chk.innerHTML = icon('search');
-      chk.title = '查残留：这份工作流里有没有导出者留下的图 / 文字';
-      chk.onclick = (ev) => { ev.stopPropagation(); checkWfItem(o); };
-
       const share = document.createElement('button');
       share.type = 'button';
       share.className = 'wf-share';
@@ -7509,45 +7509,39 @@
         a.click();
       };
 
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'wf-del';
-      del.textContent = '×';
-      del.title = '删除这个工作流';
-      del.onclick = () => deleteWfItem(o);
-
-      row.append(pick, ico, name, cat, star, chk, share, del);
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'wf-more';
+      more.textContent = '⋯';
+      more.title = '更多操作';
+      more.setAttribute('aria-label', `${o.label}：更多操作`);
+      more.setAttribute('aria-haspopup', 'menu');
+      more.onclick = () => openPopMenu(more, [
+        ['重命名…', () => renameWfItem(o)],
+        ['检查残留…', () => checkWfItem(o)],
+        ['删除工作流', () => deleteWfItem(o), 'danger'],
+      ], o.label);
+      row.append(pick, ico, name, cat, star, share, more);
       listEl.appendChild(row);
     });
 
-    // ---- 分类：点一下改名 / 删除 ----
-    catsEl.innerHTML = '';
-    cats.forEach((c) => {
-      const n = opts.filter((o) => o.group === c.id).length;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'wf-chip';
-      const s = document.createElement('span');
-      s.textContent = c.name;
-      b.appendChild(s);
-      if (n) {                       // 空的分类不显示那个 0，一排 0 只会让人分心
-        const em = document.createElement('em');
-        em.textContent = String(n);
-        b.appendChild(em);
-      }
-      b.title = `${c.name} · ${n} 个工作流`;
-      b.onclick = () => openPopMenu(b, [
-        ['重命名分类…', () => renameCategory(c)],
-        ['删除分类', () => deleteCategory(c), 'danger'],
-      ], c.name);
-      catsEl.appendChild(b);
-    });
-    const add = document.createElement('button');
-    add.type = 'button';
-    add.className = 'wf-chip add';
-    add.textContent = '＋ 新分类';
-    add.onclick = () => addCategory();
-    catsEl.appendChild(add);
+    // 分类管理集中在一个入口，避免与媒体筛选混淆。
+    catsEl.replaceChildren();
+    const manage = document.createElement('button');
+    manage.type = 'button';
+    manage.className = 'wf-chip';
+    manage.textContent = '管理分类';
+    manage.onclick = () => openPopMenu(manage, [
+      ...cats.map((c) => {
+        const count = opts.filter((o) => o.group === c.id).length;
+        return [`${c.name}（${count}）`, () => openPopMenu(manage, [
+          ['重命名分类…', () => renameCategory(c)],
+          ['删除分类', () => deleteCategory(c), 'danger'],
+        ], c.name)];
+      }),
+      ['＋ 新分类', () => addCategory()],
+    ], '管理分类');
+    catsEl.appendChild(manage);
   }
 
   // 设置面板开着的时候局部刷新（不重建整个面板，滚动位置不会跳回顶上）
@@ -8084,7 +8078,6 @@
       <div class="sheet rs-sheet" role="dialog" aria-label="批量导入结果">
         <header><strong>批量导入：成功 ${ok} / ${rows.length}</strong></header>
         <div class="rs-body">
-          <p class="rs-lead">名字按文件里的 title 或文件名自动取，重名加了 -2；这些都能在列表里改名。</p>
           <div class="bw-list">${body}</div>
         </div>
         <footer class="rs-foot"><button type="button" class="bw-close">关闭</button></footer>
@@ -8172,6 +8165,175 @@
   // 以前是「一条长滚动」的设置 + 另外一整个「资产库」弹窗，同一个工作流列表在两处渲染，
   // 「挑一个用」和「管它」被拆成两个地方。现在只有这一个面板：
   //   工作流（库 + 分类）/ 运行记录 / 外观 / 连接 / 高级
+  const UPDATE_CHECK_INTERVAL = 30 * 60 * 1000;
+  let updateInfo = null;
+  let updateCheckPending = null;
+  let updateCheckedAt = 0;
+  let updateDialog = null;
+  const updateNotified = new Set();
+
+  function closeAppUpdate() {
+    if (!updateDialog) return;
+    if (updateInfo?.hasUpdate) {
+      try { sessionStorage.setItem('infisheet-update-dismissed', updateInfo.latest); } catch { /* noop */ }
+    }
+    updateDialog.remove(); updateDialog = null;
+    document.querySelector('[data-act="update"]')?.focus();
+  }
+
+  async function checkAppUpdates(notify = true) {
+    if (updateCheckPending) return updateCheckPending;
+    updateCheckPending = (async () => {
+      let result;
+      try { result = await api('/api/update/check'); }
+      catch (err) { result = { ok: false, error: err.message }; }
+      updateCheckedAt = Date.now();
+      if (result.ok || !updateInfo?.hasUpdate) updateInfo = result;
+      const button = document.querySelector('[data-act="update"]');
+      button?.classList.toggle('has-update', !!updateInfo?.hasUpdate);
+      if (button) {
+        button.title = updateInfo?.hasUpdate ? `关于（发现新版本 ${updateInfo.latest}）` : '关于';
+        button.setAttribute('aria-label', button.title);
+      }
+      let dismissed = '';
+      try { dismissed = sessionStorage.getItem('infisheet-update-dismissed'); } catch { /* noop */ }
+      if (notify && result.ok && result.hasUpdate && dismissed !== result.latest && !updateNotified.has(result.latest)) {
+        updateNotified.add(result.latest);
+        openAppUpdate();
+      }
+      return updateInfo;
+    })();
+    try { return await updateCheckPending; }
+    finally { updateCheckPending = null; }
+  }
+
+  async function openAppUpdate() {
+    if (updateDialog) {
+      if (!updateDialog.querySelector('#setUpdateInstall').disabled) {
+        updateDialog.querySelector('.update-notes').textContent = updateInfo?.hasUpdate ? String(updateInfo.notes || '') : '';
+        initUpdatePanel(updateDialog);
+      }
+      return;
+    }
+    const box = document.createElement('div');
+    box.id = 'updateSheet';
+    box.innerHTML = `<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="updateTitle">
+      <header><strong id="updateTitle">版本更新</strong><button type="button" class="update-close" aria-label="关闭版本更新">×</button></header>
+      <div class="update-body">
+        <p>当前版本 <b id="setAppVer">…</b></p>
+        <p id="setUpdateHint" role="status">正在自动检测更新…</p>
+        <pre class="update-notes"></pre>
+        <div class="set-actions">
+          <button type="button" id="setUpdateInstall" class="hidden">下载并安装</button>
+          <button type="button" id="setUpdateGo" class="hidden">打开下载页</button>
+        </div>
+      </div>
+    </section>`;
+    updateDialog = box;
+    document.body.appendChild(box);
+    box.querySelector('.update-close').onclick = closeAppUpdate;
+    box.onclick = (ev) => { if (ev.target === box) closeAppUpdate(); };
+    box.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeAppUpdate(); }
+      if (ev.key === 'Tab') {
+        const items = [...box.querySelectorAll('button:not(.hidden):not(:disabled)')];
+        const first = items[0], last = items[items.length - 1];
+        if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+        else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+      }
+    });
+    box.querySelector('.update-close').focus();
+    if (!updateInfo?.ok || Date.now() - updateCheckedAt >= UPDATE_CHECK_INTERVAL) await checkAppUpdates(false);
+    if (updateDialog !== box) return;
+    box.querySelector('.update-notes').textContent = updateInfo?.hasUpdate ? String(updateInfo.notes || '') : '';
+    initUpdatePanel(box);
+  }
+
+  function initUpdatePanel(box) {
+    const updInstall = box.querySelector('#setUpdateInstall');
+    const updGo = box.querySelector('#setUpdateGo');
+    const updHint = box.querySelector('#setUpdateHint');
+    const verEl = box.querySelector('#setAppVer');
+    api('/api/version').then((r) => {
+      if (verEl && r && r.ok) verEl.textContent = r.version;
+    }).catch(() => { if (verEl) verEl.textContent = '—'; });
+    const showDetails = async () => {
+      updInstall.classList.add('hidden');
+      updGo.classList.add('hidden');
+      updHint.textContent = '正在问 GitHub…';
+      try {
+        const r = updateInfo || await checkAppUpdates(false);
+        if (verEl && r.current) verEl.textContent = r.current;
+        if (!r.ok) {
+          updHint.textContent = `没查到：${r.error || '未知原因'}`;
+          return;
+        }
+        if (r.hasUpdate) {
+          updHint.textContent = `有新版本 ${r.latest}（当前 ${r.current}）`;
+          updGo.classList.remove('hidden');
+          updGo.onclick = () => window.open(r.url, '_blank', 'noopener');
+          if (r.canInstall) {
+            updInstall.classList.remove('hidden');
+            updInstall.onclick = async () => {
+              if (!confirm(`下载并安装 InfiSheet ${r.latest}？服务会短暂重启，画布和工作流数据会保留。`)) return;
+              updInstall.disabled = true;
+              updHint.textContent = `正在下载并校验 InfiSheet ${r.latest}…`;
+              try {
+                const started = await api('/api/update/install', { method: 'POST' });
+                if (!started.ok) {
+                  updHint.textContent = `更新未启动：${started.error || '未知原因'}`;
+                  updInstall.disabled = false;
+                  return;
+                }
+                const taskId = started.taskId || '';
+                for (let attempt = 0; taskId && attempt < 180; attempt += 1) {
+                  await new Promise((resolve) => setTimeout(resolve, 1000));
+                  try {
+                    const status = await api('/api/update/status');
+                    if (status.taskId !== taskId) continue;
+                    if (status.status === 'error') {
+                      updHint.textContent = status.message || '更新失败，原版本仍可使用。';
+                      updInstall.disabled = false;
+                      return;
+                    }
+                    if (status.status === 'complete') {
+                      updHint.textContent = status.message || `已更新到 InfiSheet ${r.latest}`;
+                      updInstall.textContent = '更新完成';
+                      return;
+                    }
+                    updHint.textContent = status.message || '更新处理中…';
+                  } catch {
+                    // 服务在切换期间会短暂离线；继续轮询，直到新版本重新启动。
+                  }
+                }
+                updHint.textContent = '更新仍在处理中；服务恢复后可重新检查版本。';
+              } catch (err) {
+                updHint.textContent = `更新未启动：${err.message}`;
+                updInstall.disabled = false;
+              }
+            };
+          } else if (r.installReason) {
+            updHint.textContent += `；${r.installReason}，可打开下载页手动更新。`;
+          }
+        } else {
+          updHint.textContent = `已是最新（${r.current}）`;
+        }
+      } catch (err) {
+        updHint.textContent = `检查失败：${err.message}`;
+      }
+    };
+    showDetails();
+  }
+
+  function initAutomaticUpdates() {
+    setTimeout(() => checkAppUpdates(), 2000);
+    const checkWhenDue = () => {
+      if (!document.hidden && Date.now() - updateCheckedAt >= UPDATE_CHECK_INTERVAL) checkAppUpdates();
+    };
+    setInterval(() => { if (!document.hidden) checkAppUpdates(); }, UPDATE_CHECK_INTERVAL);
+    document.addEventListener('visibilitychange', checkWhenDue);
+  }
+
   function openSettingsSheet(focus) {
     closeSettingsSheet();
     setWfOnly = '';          // 上次「只看某一类」的过滤不带到下一次打开
@@ -8180,8 +8342,9 @@
     box.id = 'appSettings';
     box.innerHTML = `
       <div class="sheet">
-        <header><strong>全局设置</strong><button type="button" class="x" title="关闭" aria-label="关闭全局设置">${icon('close')}</button></header>
+        <header class="settings-header"><strong class="settings-heading">全局设置</strong><strong id="setSectionTitle">工作流</strong><button type="button" class="x" title="关闭" aria-label="关闭全局设置">${icon('close')}</button></header>
         <div class="sheet-body">
+          <aside class="settings-sidebar">
           <nav id="setTabs">
             <button class="tab active" data-set="wf">
               <span class="ico" data-icon="layers" aria-hidden="true"></span><span>工作流</span>
@@ -8198,7 +8361,15 @@
             <button class="tab" data-set="adv">
               <span class="ico" data-icon="setting" aria-hidden="true"></span><span>高级</span>
             </button>
+            <button class="tab" data-set="about">
+              <span class="ico" data-icon="info" aria-hidden="true"></span><span>关于</span>
+            </button>
           </nav>
+          <div class="settings-sidebar-footer">
+            <button type="button" id="setRestart"><span aria-hidden="true">↻</span>重启程序</button>
+            <button type="button" class="danger" id="setShutdown"><span aria-hidden="true">⏻</span>关闭程序</button>
+          </div>
+          </aside>
           <div class="sheet-panes">
             <div class="sheet-pane" id="set-pane-wf">
               <div class="set-toolbar">
@@ -8206,35 +8377,41 @@
                 <button type="button" class="prime" id="setImportWf">导入工作流…</button>
                 <button type="button" id="setImportWfBatch" title="一次选多份 JSON，全部导进工作流库">批量导入…</button>
               </div>
-              <div class="wf-section-title">功能指定</div>
+              <details class="wf-defaults wf-feature-settings">
+              <summary>工作流设置</summary>
+              <div class="wf-settings-content">
+              <section class="wf-setting-card">
+              <div class="wf-section-title">生成默认</div>
+              <div class="set-tip" id="setWfDefault"></div>
+              </section>
+              <section class="wf-setting-card">
+              <div class="wf-section-title">工具专用</div>
               <div class="wf-specials">
+                ${[['upscale', '高清放大'], ['cutout', '抠图'], ['erase', '擦除'], ['detext', '去字'],
+                  ['multiangle', '多角度'], ['outpaint', '扩图'], ['mask', '局部重绘'], ['smart', '智能编辑']].map(([key, label]) =>
+                    `<label class="set-inference">${label}<select data-feature-workflow="${key}" aria-label="${label}工作流"></select></label>`).join('')}
                 <label class="set-inference">图片推理
                   <select id="setInferenceWf" aria-label="推理提示词工作流"></select>
-                  <small>图片节点的「推理提示词」使用</small>
                 </label>
                 <label class="set-inference">文本扩写
                   <select id="setExpansionWf" aria-label="文本扩写工作流"></select>
-                  <small>文本节点的「扩写」使用</small>
                 </label>
               </div>
-              <details class="wf-defaults">
-                <summary>默认工作流 <span>视频按类型分别设置，切换类型后可手动应用</span></summary>
-                <div class="set-tip" id="setWfDefault"></div>
+              </section>
+              </div>
               </details>
-              <div class="wf-media-groups" id="setWfMediaGroups" aria-label="按图像或视频筛选工作流"></div>
+              <div class="wf-filters">
+                <div class="wf-media-groups" id="setWfMediaGroups" aria-label="按图像或视频筛选工作流"></div>
+                <div class="wf-cats" id="setCats" aria-label="工作流分类"></div>
+              </div>
               <div class="wf-pickbar" id="setWfPickbar"></div>
               <div class="wf-list" id="setWfList"></div>
-              <div class="wf-categories">
-                <div class="set-group">分类</div>
-                <div class="wf-cats" id="setCats"></div>
-              </div>
             </div>
             <div class="sheet-pane hidden" id="set-pane-history"></div>
             <div class="sheet-pane hidden" id="set-pane-look">
               <section class="look-section" aria-labelledby="setLookBackground">
                 <div class="look-heading">
                   <div class="set-group" id="setLookBackground">画布背景</div>
-                  <p class="set-tip">选择画布底色与纹理，修改后立即应用。</p>
                 </div>
                 <div class="set-bg">
                   <div class="bg-swatches" id="setBgSwatches" aria-label="背景颜色预设"></div>
@@ -8251,7 +8428,6 @@
               <section class="look-section" aria-labelledby="setLookDensity">
                 <div class="look-heading">
                   <div class="set-group" id="setLookDensity">界面密度</div>
-                  <p class="set-tip">只调整控件尺寸与入口标签，不会改变画布内容。</p>
                 </div>
                 <div class="set-choice" id="setDensity" role="radiogroup" aria-label="界面密度">
                   <button type="button" data-density="comfortable" role="radio" aria-checked="true">舒适</button>
@@ -8261,7 +8437,6 @@
               <section class="look-section" aria-labelledby="setLookCanvas">
                 <div class="look-heading">
                   <div class="set-group" id="setLookCanvas">画布选项</div>
-                  <p class="set-tip">控制画布辅助显示与保存方式。</p>
                 </div>
                 <div class="look-options">
                   <label class="set-row"><input type="checkbox" id="setSnap" /> 网格吸附</label>
@@ -8319,14 +8494,6 @@
               </div>
             </div>
             <div class="sheet-pane hidden" id="set-pane-adv">
-              <section class="set-program-close" aria-labelledby="setProgramTitle">
-                <div class="set-group" id="setProgramTitle">关闭程序</div>
-                <p class="set-tip">关闭后会中断正在运行的生成，并断开所有标签页。重新运行启动脚本即可打开。</p>
-              <div class="set-actions" id="setSrvActions">
-                <button type="button" class="danger" id="setShutdown"><span aria-hidden="true">⏻</span> 关闭程序…</button>
-              </div>
-              </section>
-              <div class="set-sep"></div>
               <div class="set-group">画布数据</div>
               <div class="set-actions">
                 <button type="button" id="setFit">适配视图</button>
@@ -8336,7 +8503,6 @@
               </div>
               <div class="set-sep"></div>
               <div class="set-group">快捷键</div>
-              <p class="set-tip">Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+C/V 复制粘贴 · Ctrl+D 副本 · Ctrl+S 保存 · Ctrl+K 设置 · F 适配视图 · N 添加节点</p>
               <div class="set-actions">
                 <button type="button" id="setHelp">教程与快捷键…</button>
               </div>
@@ -8345,17 +8511,16 @@
               <p class="set-tip" id="setLogPath">任务与服务错误保存在本地数据目录。</p>
               <div class="set-actions"><button type="button" id="setRefreshLogs">刷新日志</button></div>
               <pre class="set-logs" id="setLogEntries" aria-live="polite">打开此页后加载日志…</pre>
-              <div class="set-sep"></div>
-              <!-- 关于 / 检查更新：默认只读；安装需要用户确认，更新器保留数据并回滚失败的程序文件。
-                   放在「高级」最后一格——这是个一年点两三次的动作，不该占常驻位置。 -->
-              <div class="set-group">关于</div>
+            </div>
+            <div class="sheet-pane hidden" id="set-pane-about">
+              <div class="about-summary">
+              <div class="about-details">
               <p class="set-tip">InfiSheet <b id="setAppVer">…</b> · 本地服务 ${location.host}</p>
-              <div class="set-actions">
-                <button type="button" id="setCheckUpdate">检查更新</button>
-                <button type="button" id="setUpdateInstall" class="hidden">下载并安装</button>
-                <button type="button" id="setUpdateGo" class="hidden">打开下载页</button>
+              <p class="set-tip">GitHub 仓库：<a href="https://github.com/miccrro/InfiSheet" target="_blank" rel="noopener noreferrer">https://github.com/miccrro/InfiSheet</a></p>
               </div>
-              <p class="set-tip" id="setUpdateHint">检查后可确认下载并安装；画布和工作流数据会保留。</p>
+              <div class="set-actions"><button type="button" id="setCheckUpdate">检查更新</button></div>
+              </div>
+              <p class="set-tip" id="setCheckUpdateHint" role="status"></p>
             </div>
           </div>
         </div>
@@ -8401,8 +8566,10 @@
     };
     box.querySelector('#setRefreshLogs').onclick = loadProgramLogs;
     // ---- 左侧导航：一次只显示一格；运行记录第一次点开才去问 ComfyUI ----
-    const panes = ['wf', 'history', 'look', 'conn', 'adv'];
+    const panes = ['wf', 'history', 'look', 'conn', 'adv', 'about'];
     const setTab = (name) => {
+      const titles = { wf: '工作流', history: '运行记录', look: '外观', conn: '连接', adv: '高级', about: '关于' };
+      box.querySelector('#setSectionTitle').textContent = titles[name] || '工作流';
       box.querySelectorAll('#setTabs .tab').forEach((t) => {
         t.classList.toggle('active', t.dataset.set === name);
       });
@@ -8506,100 +8673,61 @@
     box.querySelector('#setExport').onclick = () => { closeSettingsSheet(); exportCanvas(); };
     box.querySelector('#setImport').onclick = () => { closeSettingsSheet(); importCanvas(); };
     box.querySelector('#setHistory').onclick = () => { closeSettingsSheet(); openCanvasHistory(); };
-    // ---- 关于 / 检查更新 ----
-    // 版本号本地读（/api/version，不联网），点按钮才去打 GitHub。断网、仓库没发版
-    // 都只是把原因写在提示里，不弹错误框——用户点它是想看一句话，不是想处理异常。
-    const updBtn = box.querySelector('#setCheckUpdate');
-    const updInstall = box.querySelector('#setUpdateInstall');
-    const updGo = box.querySelector('#setUpdateGo');
-    const updHint = box.querySelector('#setUpdateHint');
-    const verEl = box.querySelector('#setAppVer');
-    api('/api/version').then((r) => {
-      if (verEl && r && r.ok) verEl.textContent = r.version;
-    }).catch(() => { if (verEl) verEl.textContent = '—'; });
-    updBtn.onclick = async () => {
-      updBtn.disabled = true;
-      updInstall.classList.add('hidden');
-      updGo.classList.add('hidden');
-      updHint.textContent = '正在问 GitHub…';
+    box.querySelector('#setCheckUpdate').onclick = async () => {
+      const button = box.querySelector('#setCheckUpdate');
+      const hint = box.querySelector('#setCheckUpdateHint');
+      button.disabled = true;
+      button.textContent = '正在检查…';
+      hint.textContent = '';
       try {
-        const r = await api('/api/update/check?force=1');
-        if (verEl && r.current) verEl.textContent = r.current;
-        if (!r.ok) {
-          updHint.textContent = `没查到：${r.error || '未知原因'}`;
-          return;
-        }
-        if (r.hasUpdate) {
-          updHint.textContent = `有新版本 ${r.latest}（当前 ${r.current}）`;
-          updGo.classList.remove('hidden');
-          updGo.onclick = () => window.open(r.url, '_blank', 'noopener');
-          if (r.canInstall) {
-            updInstall.classList.remove('hidden');
-            updInstall.onclick = async () => {
-              if (!confirm(`下载并安装 InfiSheet ${r.latest}？服务会短暂重启，画布和工作流数据会保留。`)) return;
-              updInstall.disabled = true;
-              updBtn.disabled = true;
-              updHint.textContent = `正在下载并校验 InfiSheet ${r.latest}…`;
-              let taskId = '';
-              try {
-                const started = await api('/api/update/install', { method: 'POST' });
-                if (!started.ok) {
-                  updHint.textContent = `更新未启动：${started.error || '未知原因'}`;
-                  updInstall.disabled = false;
-                  return;
-                }
-                taskId = started.taskId || '';
-                for (let attempt = 0; taskId && attempt < 180; attempt += 1) {
-                  await new Promise((resolve) => setTimeout(resolve, 1000));
-                  try {
-                    const status = await api('/api/update/status');
-                    if (status.taskId !== taskId) continue;
-                    if (status.status === 'error') {
-                      updHint.textContent = status.message || '更新失败，原版本仍可使用。';
-                      updInstall.disabled = false;
-                      updBtn.disabled = false;
-                      return;
-                    }
-                    if (status.status === 'complete') {
-                      updHint.textContent = status.message || `已更新到 InfiSheet ${r.latest}`;
-                      updInstall.textContent = '更新完成';
-                      return;
-                    }
-                    updHint.textContent = status.message || '更新处理中…';
-                  } catch {
-                    // 服务在切换期间会短暂离线；继续轮询，直到新版本重新启动。
-                  }
-                }
-                updHint.textContent = '更新仍在处理中；服务恢复后可重新检查版本。';
-              } catch (err) {
-                updHint.textContent = `更新未启动：${err.message}`;
-                updInstall.disabled = false;
-              } finally {
-                if (!taskId) updBtn.disabled = false;
-              }
-            };
-          } else if (r.installReason) {
-            updHint.textContent += `；${r.installReason}，可打开下载页手动更新。`;
-          }
+        const result = await checkAppUpdates(false);
+        if (!result?.ok) {
+          hint.textContent = `检查失败：${result?.error || '未知原因'}`;
+        } else if (result.hasUpdate) {
+          hint.textContent = `发现新版本 ${result.latest}`;
+          openAppUpdate();
         } else {
-          updHint.textContent = `已是最新（${r.current}）`;
+          hint.textContent = `已是最新版本（${result.current}）`;
         }
       } catch (err) {
-        updHint.textContent = `检查失败：${err.message}`;
+        hint.textContent = `检查失败：${err.message}`;
       } finally {
-        updBtn.disabled = false;
+        button.disabled = false;
+        button.textContent = '检查更新';
+      }
+    };
+    // 关于页显示本地版本，也支持手动检查更新。
+    api('/api/version').then((r) => {
+      if (r?.ok) box.querySelector('#setAppVer').textContent = r.version;
+    }).catch(() => {});
+    box.querySelector('#setRestart').onclick = async () => {
+      if (!confirm('重启 InfiSheet？本地服务将短暂断开，未完成任务的状态可能需要重新检查。')) return;
+      const button = box.querySelector('#setRestart');
+      button.disabled = true;
+      button.textContent = '正在重启…';
+      try {
+        const result = await postJson('/api/restart', {});
+        if (!result.ok) throw new Error(result.error || '重启失败');
+        state.serverDown = true;
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          try {
+            const response = await fetch('/api/health', { cache: 'no-store' });
+            if (response.ok) { location.reload(); return; }
+          } catch { /* 等待服务恢复 */ }
+        }
+        throw new Error('服务尚未恢复，请重新运行启动脚本');
+      } catch (err) {
+        state.serverDown = false;
+        button.disabled = false;
+        button.innerHTML = '<span aria-hidden="true">↻</span>重启程序';
+        flash(err.message);
       }
     };
     const shut = box.querySelector('#setShutdown');
     if (shut) {
       shut.onclick = () => {
-        const wrap = box.querySelector('#setSrvActions');
-        wrap.className = 'set-srv-confirm';
-        wrap.innerHTML = '<span>关闭后，正在运行的生成会中断，所有标签页都会断开。</span>'
-          + '<button type="button" id="setSrvCancel">取消</button>'
-          + '<button type="button" class="danger" id="setSrvGo">确定关闭</button>';
-        wrap.querySelector('#setSrvCancel').onclick = () => openSettingsSheet();
-        wrap.querySelector('#setSrvGo').onclick = () => stopServer();
+        if (confirm('确定关闭 InfiSheet？正在运行的生成会中断，本地服务将关闭，所有标签页都会断开。重新运行启动脚本即可打开。')) stopServer();
       };
     }
     // ---- ComfyUI 地址：换电脑 / 换端口 / 另一台机器都从这里改 ----
@@ -11733,7 +11861,8 @@
 
   /* ---------------- 快照 ---------------- */
   function clearCanvas() {
-    if (!confirm('清空整块画布的节点？（画布本身保留）')) return;
+    if (!state.nodes.length) return;
+    if (!confirm(`将清空 ${state.nodes.length} 个节点及其连线和分组，画布项目保留。可按 Ctrl+Z 撤销。继续？`)) return;
     state.nodes = []; state.links = []; state.selected = new Set(); state.groups = [];
     applyView(); renderAll(); queueSave(); commit();
   }
@@ -12357,25 +12486,29 @@
     if (act === 'redo') { redo(); return; }
     // 底栏「帮助」= 快捷键 + 教程。以前是两颗按钮（快捷键 / 教程与说明），
     // 各开一次同一个面板——合并成一颗，少一个要记的入口。
+    if (act === 'update') { openAppUpdate(); return; }
     if (act === 'help') { document.getElementById('helpSheet').classList.toggle('hidden'); return; }
     if (act === 'all-tools') {
+      const selectedCount = state.nodes.filter((node) => state.selected.has(node.id)).length;
       openPopMenu(btn, [
-        ['撤销（Ctrl+Z）', () => undo()],
-        ['重做（Ctrl+Shift+Z）', () => redo()],
-        ['复制（Ctrl+C）', () => copySelection()],
-        ['粘贴（Ctrl+V）', () => pasteClipboard()],
-        ['创建副本（Ctrl+D）', () => duplicateSelection()],
-        ['打组（Ctrl+G）', () => createGroup(state.selected)],
-        ['自动整理节点', () => autoArrangeNodes()],
+        ['撤销（Ctrl+Z）', () => undo(), '', '', undefined, undoStack.idx <= 0],
+        ['重做（Ctrl+Shift+Z）', () => redo(), '', '', undefined, undoStack.idx >= undoStack.stack.length - 1],
+        ['复制（Ctrl+C）', () => copySelection(), '', '', undefined, !selectedCount],
+        ['粘贴（Ctrl+V）', () => pasteClipboard(), '', '', undefined, !clipboard?.nodes?.length],
+        ['创建副本（Ctrl+D）', () => duplicateSelection(), '', '', undefined, !selectedCount],
+        ['打组（Ctrl+G）', () => createGroup(state.selected), '', '', undefined, selectedCount < 2],
+        [selectedCount ? `整理选中节点（${selectedCount}）` : '整理全部节点', () => autoArrangeNodes(),
+          'pm-section-start', '', undefined, (selectedCount || state.nodes.length) < 2],
         ['适配视图', () => fitView()],
-        ['生成历史…', () => { showCanvas(); openSettingsSheet('history'); }],
-        ['教程与说明…', () => document.getElementById('helpSheet').classList.toggle('hidden')],
-        ['导出画布 JSON', () => exportCanvas()],
-        ['导入画布 JSON', () => importCanvas()],
-        ['历史画布…', () => openCanvasHistory()],
-        ['工具条位置…', () => { closePopMenu(); openDockMenu(btn); }],
-        ['清空画布节点', () => clearCanvas(), 'danger'],
-      ]);
+        ['画布管理 ›', null, 'pm-section-start', '', undefined, false, [
+          ['导入画布…', () => importCanvas()],
+          ['导出画布…', () => exportCanvas()],
+          ['历史画布…', () => openCanvasHistory()],
+        ]],
+        ['工具条位置 ›', null, '', '', undefined, false,
+          DOCK_SIDES.map(([side, label]) => [label, () => setDockSide(side), state.dockSide === side])],
+        ['清空画布节点', () => clearCanvas(), 'danger pm-section-start', '', undefined, !state.nodes.length],
+      ], '', 'canvas-tools-menu');
     }
   }
 
@@ -14011,12 +14144,14 @@
     menu.style.top = `${Math.round(top)}px`;
   }
 
-  function openPopMenu(anchor, items, title) {
+  function openPopMenu(anchor, items, title, variant = '') {
     // 同一个按钮再点一次：收起，而不是「关掉又立刻打开」（看起来像点不动）
     if (popAnchor && popAnchor === anchor) { closePopMenu(); return; }
     closePopMenu();
     const menu = document.createElement('div');
     menu.className = 'popmenu';
+    if (variant) menu.classList.add(variant);
+    if (variant === 'canvas-tools-menu') { menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', '更多操作'); }
     // 只要有开关项，整张菜单的普通项也跟着让出勾选列，否则两组文字左边缘差 14px
     if (items.some((it) => it[4] !== undefined)) menu.classList.add('pm-checkable');
     if (title) {
@@ -14025,8 +14160,19 @@
       h.textContent = title;
       menu.appendChild(h);
     }
-    items.forEach(([label, fn, cls, ico, on]) => {
+    items.forEach(([label, fn, cls, ico, on, disabled, children]) => {
       const b = document.createElement('button');
+      b.type = 'button';
+      b.disabled = !!disabled;
+      if (variant === 'canvas-tools-menu') b.setAttribute('role', 'menuitem');
+      if (disabled && variant === 'canvas-tools-menu') {
+        b.title = label.startsWith('撤销') ? '没有可撤销的操作'
+          : label.startsWith('重做') ? '没有可重做的操作'
+            : label.startsWith('粘贴') ? '请先复制节点'
+              : label.startsWith('打组') ? '请先选中至少两个节点'
+                : label.startsWith('整理') ? '至少需要两个节点；仅选中一个时请先取消选择'
+                  : label.startsWith('清空') ? '画布没有节点' : '请先选中节点';
+      }
       // 开关型菜单项（视图菜单里的勾选项）：第 5 个参数传 true/false，
       // 前面挂一个定宽勾选列。别用「✓ + 全角空格」拼字符串——两者宽度不等，
       // 有勾的和没勾的文字左边缘会参差。
@@ -14055,8 +14201,49 @@
       } else {
         b.textContent = label;
       }
+      if (variant === 'canvas-tools-menu') {
+        if (label.endsWith(' ›')) {
+          const text = document.createElement('span');
+          text.textContent = label.slice(0, -2);
+          const arrow = document.createElement('span');
+          arrow.className = 'pm-submenu-arrow';
+          arrow.textContent = '›';
+          arrow.setAttribute('aria-hidden', 'true');
+          b.replaceChildren(text, arrow);
+          b.classList.add('pm-submenu-entry');
+          b.setAttribute('aria-haspopup', 'menu');
+        }
+        const match = label.match(/^(.*?)（(Ctrl[^）]+)）$/);
+        if (match) {
+          const text = document.createElement('span');
+          text.textContent = match[1];
+          const shortcut = document.createElement('span');
+          shortcut.className = 'pm-shortcut';
+          shortcut.textContent = match[2];
+          b.replaceChildren(text, shortcut);
+        }
+      }
+      if (variant === 'canvas-tools-menu') addCanvasMenuIcon(b, label);
+      if (variant === 'canvas-tools-menu' && cls?.split(' ').includes('pm-section-start')) {
+        const separator = document.createElement('div');
+        separator.className = 'pm-separator';
+        separator.setAttribute('role', 'separator');
+        menu.appendChild(separator);
+        cls = cls.split(' ').filter((name) => name !== 'pm-section-start').join(' ');
+      }
       if (cls) b.className = (b.className ? b.className + ' ' : '') + cls;
-      b.onclick = () => { closePopMenu(); fn(); };
+      if (children) {
+        b.setAttribute('aria-expanded', 'false');
+        b.onclick = () => openCanvasSubmenu(menu, b, children);
+        b.addEventListener('keydown', (ev) => {
+          if (ev.key === 'ArrowRight') {
+            ev.preventDefault(); ev.stopPropagation(); openCanvasSubmenu(menu, b, children, true);
+          }
+        });
+      } else {
+        b.onclick = () => { closePopMenu(); fn(); };
+        if (variant === 'canvas-tools-menu') b.addEventListener('focus', () => closeCanvasSubmenu(menu));
+      }
       menu.appendChild(b);
     });
     document.body.appendChild(menu);
@@ -14070,7 +14257,7 @@
     let byKeyboard = false;
     try { byKeyboard = !!(anchor && anchor.matches && anchor.matches(':focus-visible')); } catch { /* 老浏览器 */ }
     if (byKeyboard) {
-      const first = menu.querySelector('button');
+      const first = menu.querySelector('button:not(:disabled)');
       if (first) first.focus({ preventScroll: true });
     }
     menu.addEventListener('keydown', (ev) => {
@@ -14082,7 +14269,7 @@
       }
       if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
       ev.preventDefault(); ev.stopPropagation();
-      const list = [...menu.querySelectorAll('button')];
+      const list = [...menu.querySelectorAll('button:not(:disabled)')];
       if (!list.length) return;
       const i = list.indexOf(document.activeElement);
       const step = ev.key === 'ArrowDown' ? 1 : -1;
@@ -14090,6 +14277,91 @@
       if (next) next.focus({ preventScroll: true });
     });
   }
+
+  function addCanvasMenuIcon(button, label) {
+    const icons = {
+      '撤销': 'undo', '重做': 'redo', '复制': 'copy', '粘贴': 'paste', '创建副本': 'duplicate', '打组': 'group',
+      '整理节点': 'snap', '适配视图': 'fit', '画布管理': 'layers', '工具条位置': 'grid4', '清空画布节点': 'clear',
+      '导入画布': 'upload', '导出画布': 'download', '历史画布': 'time',
+      '底部居中': 'alignBottom', '顶部居中': 'alignTop', '左侧居中': 'alignLeft', '右侧居中': 'alignRight',
+    };
+    const name = label.startsWith('整理') ? '整理节点' : label.replace(/（.*）|[›…]/g, '').trim();
+    if (!icons[name]) return;
+    const mark = document.createElement('span');
+    mark.className = 'pm-action-icon';
+    mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML = icon(icons[name]);
+    button.prepend(mark);
+  }
+
+  function closeCanvasSubmenu(parent) {
+    parent.hidden = false;
+    document.querySelectorAll('.canvas-tools-submenu').forEach((menu) => menu.remove());
+    parent.querySelectorAll('[aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
+  }
+
+  function openCanvasSubmenu(parent, trigger, items, keyboard = false) {
+    const existing = trigger.getAttribute('aria-expanded') === 'true';
+    closeCanvasSubmenu(parent);
+    if (existing && !keyboard) return;
+    const menu = document.createElement('div');
+    menu.className = 'popmenu canvas-tools-menu canvas-tools-submenu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', trigger.textContent.replace('›', '').trim());
+    items.forEach(([label, action, selected]) => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.textContent = label; button.setAttribute('role', 'menuitem');
+      if (selected !== undefined) {
+        button.setAttribute('role', 'menuitemradio');
+        button.setAttribute('aria-checked', String(selected));
+        const mark = document.createElement('span');
+        mark.textContent = selected ? '✓' : '';
+        mark.setAttribute('aria-hidden', 'true');
+        button.appendChild(mark);
+      }
+      addCanvasMenuIcon(button, label);
+      button.onclick = () => { closePopMenu(); action(); };
+      menu.appendChild(button);
+    });
+    document.body.appendChild(menu);
+    trigger.setAttribute('aria-expanded', 'true');
+    const edge = 8, gap = 4;
+    const root = parent.getBoundingClientRect(), row = trigger.getBoundingClientRect();
+    const bounds = menu.getBoundingClientRect();
+    const narrow = window.innerWidth < 520
+      || (root.right + gap + bounds.width > window.innerWidth - edge && root.left - bounds.width - gap < edge);
+    if (narrow) {
+      const back = document.createElement('button');
+      back.type = 'button'; back.textContent = '‹ 返回更多'; back.className = 'pm-submenu-back';
+      back.onclick = () => { closeCanvasSubmenu(parent); trigger.focus(); };
+      menu.prepend(back);
+      parent.hidden = true;
+      menu.style.width = `${Math.min(root.width, window.innerWidth - edge * 2)}px`;
+    }
+    let left = root.right + gap;
+    if (left + bounds.width > window.innerWidth - edge) left = root.left - bounds.width - gap;
+    if (narrow) left = root.left;
+    const actual = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(edge, Math.min(left, window.innerWidth - actual.width - edge))}px`;
+    menu.style.top = `${Math.max(edge, Math.min(narrow ? root.top : row.top, window.innerHeight - actual.height - edge))}px`;
+    menu.addEventListener('keydown', (ev) => {
+      if (['Escape', 'ArrowLeft'].includes(ev.key)) {
+        ev.preventDefault(); ev.stopPropagation(); closeCanvasSubmenu(parent); trigger.focus();
+      } else if (['ArrowDown', 'ArrowUp'].includes(ev.key)) {
+        ev.preventDefault(); ev.stopPropagation();
+        const buttons = [...menu.querySelectorAll('button')];
+        const index = buttons.indexOf(document.activeElement);
+        buttons[(index + (ev.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus();
+      }
+    });
+    if (keyboard || trigger.matches(':focus-visible')) menu.querySelector('button').focus();
+  }
+
+  function closeCanvasToolsOnViewChange() {
+    if (document.querySelector('.canvas-tools-menu')) closePopMenu();
+  }
+  window.addEventListener('resize', closeCanvasToolsOnViewChange);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) closeCanvasToolsOnViewChange(); });
 
   function initProjectBar() {
     const inp = document.getElementById('projectName');
@@ -14179,6 +14451,7 @@
   let navSeq = 0;
 
   async function showHome() {
+    closeCanvasToolsOnViewChange();
     const home = document.getElementById('home');
     if (!home) return;
     const seq = ++navSeq;
@@ -14338,12 +14611,12 @@
     const page = document.createElement('dialog');
     page.id = 'storyboardPage';
     page.setAttribute('aria-labelledby', 'storyboardTitle');
-    page.innerHTML = `<section class="asset-pane"><div class="asset-grip" title="拖动调整宽度（双击复位）"></div><header class="asset-dragbar" title="拖动移动故事板"><div><h1 id="storyboardTitle">故事板</h1><p>按镜头组织画面，拖动镜头编号调整顺序 · 双击编号重命名 · 随当前项目保存</p></div>
+    page.innerHTML = `<section class="asset-pane"><div class="asset-grip" title="拖动调整宽度（双击复位）"></div><header class="asset-dragbar" title="拖动移动故事板"><div><h1 id="storyboardTitle">故事板</h1><p>拖动编号排序 · 双击编号重命名</p></div>
       <div class="storyboard-header-actions"><button data-sb="batch-prompts">批量导入提示词</button><button class="primary" data-sb="add">＋ 新增分镜</button></div>
       <div class="storyboard-window-actions"><button class="asset-reset" title="恢复默认位置和大小">复位</button><button data-sb="close" aria-label="关闭故事板">${icon('close')}</button></div></header>
       <div class="storyboard-global">
         <img class="storyboard-global-image" alt="所有镜头共用的生成参考图" title="放大查看全局参考图" hidden>
-        <div class="storyboard-global-description"><strong>全局参考图</strong><span>所有镜头生成时共用，需使用支持图片输入的工作流</span><span class="storyboard-global-status" role="status"></span></div>
+        <div class="storyboard-global-description"><strong>全局参考图</strong><span>所有镜头共用，需支持图片输入</span><span class="storyboard-global-status" role="status"></span></div>
         <button data-sb="reference-pick">添加图片</button><button data-sb="reference-clear" hidden>移除</button>
         <input class="storyboard-global-file" type="file" accept="image/*" aria-label="上传全局参考图" hidden>
       </div>
@@ -14399,7 +14672,7 @@
           </div>
           <textarea class="sb-expand-text" spellcheck="false" placeholder="描述场景、人物动作、景别和光线…" aria-label="镜头描述 / 生成提示词"></textarea>
           <div class="be-foot">
-            <span class="be-tip">改动实时写回分镜 · Esc 关闭</span>
+            <span class="be-tip">Esc 关闭</span>
             <button type="button" class="be-done">完成</button>
           </div>
         </div>`;
@@ -15303,7 +15576,6 @@
     detext: '把涂过区域里的文字、水印和标识去掉，用背景纹理和光影自然补全，保持画面干净、不留痕迹。',
   };
   // 每类工具该挑哪一类工作流。'mask' = 吃遮罩的那张（涂了才有效）。
-  const EDIT_WF = { upscale: 'upscale', cutout: 'img2img', erase: 'mask', detext: 'mask' };
   // 抠图有专门的抠像工作流时优先用它（名字命中即可）；没有就退回普通图像编辑
   const CUTOUT_HINTS = ['rembg', 'removebg', '抠图', '抠像', 'matting', 'birefnet', 'inspyrenet', 'segment'];
 
@@ -15710,7 +15982,7 @@
       status.textContent = '准备多角度工作流…';
       try {
         await refreshWorkflows();
-        const workflow = pickWorkflowByHint(['228-2511多角度']);
+        const workflow = featureWorkflow('multiangle') || automaticFeatureWorkflow('multiangle');
         if (!workflow) throw new Error('请先在工作流库导入「228-2511多角度」');
         const graph = await loadGraphById(workflow);
         buildMultiAngleGraph(graph, params, 'reference.png', 0);
@@ -16477,8 +16749,24 @@
   // 吃遮罩那一档该用哪份工作流：真吃 alpha 遮罩的 → 「图生图 / 编辑」的默认 → 随便一份能吃图的。
   // 中间这层必须有：用户明明设了默认，擦除 / 智能编辑却挑了列表里第一份吃图的，
   // 看上去就是「默认工作流不起作用」。默认那份走的是裁切局部重绘，一样能改。
-  function maskWorkflow() {
+  function featureWorkflow(key) {
+    const id = state.featureWorkflows[key];
+    return wfOptions().some((o) => o.id === id && o.image) ? id : '';
+  }
+
+  function automaticFeatureWorkflow(key) {
+    if (key === 'multiangle') return pickWorkflowByHint(['228-2511多角度']);
+    if (key === 'mask') return maskWorkflow(false)?.id || '';
+    if (key === 'erase' || key === 'detext') return maskWorkflow()?.id || '';
+    if (key === 'cutout') return pickWorkflowByHint(CUTOUT_HINTS) || pickWorkflow('img2img');
+    if (key === 'upscale') return pickWorkflow('upscale');
+    return '';
+  }
+
+  function maskWorkflow(useAssigned = true) {
     const all = wfOptions();
+    const assigned = all.find((o) => o.id === featureWorkflow('mask'));
+    if (useAssigned && assigned) return assigned;
     const def = all.find((o) => o.id === wfDefaultId('img2img') && o.group === 'img2img' && o.category === 'img2img');
     return all.find((o) => o.alphaMask) || def
       || all.find((o) => o.image && o.group === 'img2img' && o.category === 'img2img') || null;
@@ -16492,10 +16780,7 @@
     // 只在**真同类**里挑；这台机器上没有同类就留空——以前 pickWorkflow 会退到
     // 「第一个能用的」，于是点「高清放大」可能拿到纯文生图，出来是一张全新的画，
     // 用户以为高清坏了。
-    const want = EDIT_WF[kind] || 'img2img';
-    const hint = kind === 'cutout' ? pickWorkflowByHint(CUTOUT_HINTS) : '';
-    const maskHit = maskWorkflow();
-    const wf = hint || (want === 'mask' ? (maskHit ? maskHit.id : '') : pickWorkflow(want));
+    const wf = featureWorkflow(kind) || automaticFeatureWorkflow(kind);
     const gen = { wf, prompt, ...(kind === 'upscale' ? { replaceOnComplete: true } : {}) };
     const n = addImageNode(src.x + nodeWidth(src) + 60, src.y, {
       dataURL: src.dataURL,
@@ -17131,6 +17416,7 @@
       autoScale: n.gen.autoScale,
     };
     n.gen.outpaint = { l: 0, t: 0, r: 0, b: 0, w, h };
+    if (featureWorkflow('outpaint')) n.gen.wf = featureWorkflow('outpaint');
     syncOutpaintDims(n);
     // 扩图要的是「能吃图」：吃遮罩的只补新边，只吃图的整张重画。只有纯文生图才必须换掉
     ensureOutpaintWorkflow(n);
@@ -17820,6 +18106,17 @@
 
   // 当前工作流连图都不吃就切一个能吃图的，并说清楚换成了什么（不静默换）。
   // 吃遮罩（原生）和只吃图（裁切重绘）都能让遮罩生效，所以两种都算「对」，不再强行统一。
+  function applyMaskFeatureWorkflow(n) {
+    const assigned = featureWorkflow('mask');
+    if (assigned && n.gen && n.gen.wf !== assigned) {
+      if (n.gen.wf) n.gen.wfMaskBack = n.gen.wf;
+      n.gen.wf = assigned;
+      paintWfChip(n);
+      queueSave();
+    }
+    return ensureMaskWorkflow(n);
+  }
+
   function ensureMaskWorkflow(n) {
     const g = n && n.gen;
     if (!g) return null;
@@ -18172,7 +18469,7 @@
     if (intent) {
       // 擦除 / 去字落在一个**新节点**上，源节点的工作流不该被动
       if (!maskCapable()) { flash('这台机器上没有能吃图的工作流，涂了也没法重绘：先导入一个图生图 / 图像编辑工作流'); return; }
-    } else if (!ensureMaskWorkflow(n)) {
+    } else if (!applyMaskFeatureWorkflow(n)) {
       // 进编辑器之前先把工作流对齐：涂了却因为工作流不吃图而不生效，是最难查的一类问题
       flash('这台机器上没有能吃图的工作流，涂了也没法重绘：先导入一个图生图 / 图像编辑工作流');
       return;
@@ -18544,6 +18841,7 @@
       if (n.plain) delete n.plain;
       n.gen = n.gen || {};
       // 上次提交失败或要继续调整时恢复草稿；图片尺寸变了就从空白开始。
+      if (featureWorkflow('smart')) n.gen.wf = featureWorkflow('smart');
       const draft = n.gen.smartDraft;
       n.gen.smart = draft && draft.w === W && draft.h === H
         ? JSON.parse(JSON.stringify(draft)) : { w: W, h: H, strokes: [] };
@@ -19653,6 +19951,7 @@
     initMcpSetup();
     initComfyChip();
     initServerDown();
+    initAutomaticUpdates();
     syncChrome();
 
     // 路由：#canvas 直接进编辑器，否则停在首页

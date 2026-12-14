@@ -12,6 +12,11 @@
  */
 (function () {
   var P = {
+  "copy": "<rect x=\"8\" y=\"8\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M15 8V4H4v11h4\"/>",
+  "paste": "<path d=\"M8 5H5v15h14V5h-3\"/><rect x=\"8\" y=\"3.5\" width=\"8\" height=\"4\" rx=\"1\"/>",
+  "duplicate": "<rect x=\"8\" y=\"8\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M15 8V4H4v11h4M11 14h6M14 11v6\"/>",
+  "group": "<rect x=\"3.5\" y=\"3.5\" width=\"17\" height=\"17\" rx=\"2\" stroke-dasharray=\"3 3\"/><rect x=\"7\" y=\"7\" width=\"5\" height=\"5\" rx=\"1\"/><rect x=\"12\" y=\"12\" width=\"5\" height=\"5\" rx=\"1\"/>",
+  "info": "<circle cx=\"12\" cy=\"12\" r=\"8.4\"/><path d=\"M12 11v6\"/><circle cx=\"12\" cy=\"7.5\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/>",
   /* ---------- 全局 / 导航 ---------- */
   "home": "<path d=\"M3.6 10.3 12 3.6l8.4 6.7V19a1.7 1.7 0 0 1-1.7 1.7H5.3A1.7 1.7 0 0 1 3.6 19z\"/><path d=\"M9.5 20.7v-5.5h5v5.5\"/>",
   "layers": "<path d=\"M12 3.4 20.6 8 12 12.6 3.4 8z\"/><path d=\"M3.4 12 12 16.6 20.6 12\"/><path d=\"M3.4 16 12 20.6 20.6 16\"/>",
