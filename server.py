@@ -276,15 +276,34 @@ def load_settings() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def replace_with_reader_retry(source: Path, target: Path) -> None:
+    """Windows readers may briefly hold a file without delete sharing."""
+    for attempt in range(20):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 19:
+                raise
+            time.sleep(0.01)
+
+
+_SETTINGS_WRITE_LOCK = threading.RLock()
+
+
 def save_settings(patch: dict) -> None:
     """先写 .tmp 再 replace：写到一半断电，不会留下半个 JSON 把下次启动卡住。"""
-    data = load_settings()
-    data.update(patch)
-    target = settings_file()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(target)
+    with _SETTINGS_WRITE_LOCK:
+        data = load_settings()
+        data.update(patch)
+        target = settings_file()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            replace_with_reader_retry(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def normalize_comfy_url(raw) -> str:
@@ -4246,15 +4265,7 @@ def _write_project_locked(path: Path, canvas: dict, writer: str) -> None:
     tmp = path.with_name(f".{path.name}.{threading.get_ident()}.tmp")
     try:
         tmp.write_text(json.dumps(canvas, ensure_ascii=False, indent=1), encoding="utf-8")
-        for attempt in range(20):
-            try:
-                tmp.replace(path)
-                break
-            except PermissionError:
-                # Windows readers can briefly hold the destination without delete sharing.
-                if os.name != "nt" or attempt == 19:
-                    raise
-                time.sleep(0.01)
+        replace_with_reader_retry(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

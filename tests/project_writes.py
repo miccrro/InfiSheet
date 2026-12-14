@@ -10,6 +10,27 @@ import server
 
 
 class ProjectWriteTests(unittest.TestCase):
+    def test_settings_reader_lock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "settings.json"
+            target.write_text('{"existing": true}', encoding="utf-8")
+            original = Path.replace
+            attempts = []
+
+            def locked_then_ready(source, destination):
+                attempts.append(destination)
+                if len(attempts) < 3:
+                    raise PermissionError("reader holds settings")
+                return original(source, destination)
+
+            with patch.object(server, "DATA", Path(folder)), \
+                    patch.object(server, "os", types.SimpleNamespace(name="nt")), \
+                    patch.object(server.time, "sleep"), patch.object(Path, "replace", locked_then_ready):
+                server.save_settings({"expansion_workflow": "lib:expand"})
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")),
+                             {"existing": True, "expansion_workflow": "lib:expand"})
+            self.assertEqual(len(attempts), 3)
+
     def test_transient_reader_lock(self):
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "project.json"
