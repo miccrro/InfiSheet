@@ -5505,18 +5505,16 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .director-editor-refs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
 .director-editor-refs img { width: 42px; height: 42px; object-fit: cover; border-radius: 4px; }
 
-.h3-long-video form { padding: 10px; }
-.h3-long-video fieldset { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.h3-video-shots { display: grid; gap: 6px; max-height: min(220px, 33vh); overflow: auto; }
+.h3-director-timeline fieldset { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.h3-video-shots { display: grid; gap: 6px; max-height: min(360px, 46vh); overflow: auto; }
 .h3-video-shots details { padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
 .h3-video-shots summary { cursor: pointer; }
 .h3-video-shots .director-controls { margin-block: 6px; }
 .h3-video-shots input[type="number"] { width: 65px; }
 .h3-video-shots textarea { width: 100%; display: block; resize: vertical; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 5px; }
-.h3-long-video pre { max-height: 160px; overflow: auto; white-space: pre-wrap; }
-.h3-long-video [name="mode"] { width: auto; flex: 1; min-width: 0; }
-.h3-long-video label { display: inline-flex; align-items: center; gap: 6px; }
-.h3-long-video input[type="checkbox"] { width: 15px; height: 15px; margin: 0; }
+.h3-director-timeline pre { max-height: 160px; overflow: auto; white-space: pre-wrap; }
+.h3-director-timeline label { display: inline-flex; align-items: center; gap: 6px; }
+.h3-director-timeline input[type="checkbox"] { width: 15px; height: 15px; margin: 0; }
 
 .h3-video-refbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .h3-video-refbar strong { margin-right: auto; }
@@ -5525,7 +5523,7 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .h3-video-ref img { width: 42px; height: 32px; object-fit: contain; border-radius: 3px; }
 .h3-video-ref span { max-width: 105px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .h3-video-continuity label { white-space: nowrap; }
-.h3-long-video .h3-video-continuity select { width: auto; flex: 0 0 auto; }
+.h3-director-timeline .h3-video-continuity select { width: auto; flex: 0 0 auto; }
 
 .h3-shot-local-bar { margin-top: 7px; }
 .h3-video-refs:empty, .h3-video-refs[hidden] { display: none; }

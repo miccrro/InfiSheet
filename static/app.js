@@ -834,8 +834,7 @@
     } else if (n.type === 'video') {
       body.appendChild(buildVideoBody(n));
       if (!n.plain) el.appendChild(buildVideoGenPanel(n));
-      const videoIn = makeTypedPort(n, 'in', 'any', linkedInputs.has('in'), n.gen?.videoType === H3_LONG_VIDEO.id
-        ? '连接图片节点，为所有分镜提供参考图' : '接文本作为提示词、图片作为首帧，或接收工作流视频结果');
+      const videoIn = makeTypedPort(n, 'in', 'any', linkedInputs.has('in'), '接文本作为提示词、图片作为首帧，或接收工作流视频结果');
       videoIn.onpointerdown = (ev) => { ev.stopPropagation(); startPortDrag(ev, n.id, 'in'); };
       card.appendChild(videoIn);
       const videoOut = outPortOf(n.id);
@@ -1217,8 +1216,6 @@
     { id: 'first_last', label: '首尾帧' },
     { id: 'text', label: '文生视频' },
   ];
-
-  const H3_LONG_VIDEO = { id: 'h3_long', label: 'H3 连续长视频' };
 
   function inferVideoType(option) {
     const name = `${option && option.label || ''} ${option && option.file || ''}`.toLowerCase();
@@ -4984,8 +4981,6 @@
       g.videoType = selected ? videoWorkflowType(selected) : 'omni';
     }
 
-    if (g.videoType === H3_LONG_VIDEO.id) return buildLongVideoPanel(n);
-
     const panel = document.createElement('div');
     panel.className = 'gen-panel video-generator';
     panel.dataset.panelFor = n.id;
@@ -5159,17 +5154,10 @@
     syncVideoType();
     typeButton.onclick = (ev) => {
       ev.preventDefault(); ev.stopPropagation();
-      const items = [...VIDEO_TYPE_OPTIONS, H3_LONG_VIDEO].map((type) => [
+      const items = VIDEO_TYPE_OPTIONS.map((type) => [
         type.label,
         () => {
-          if (g.busy) return;
           g.videoType = type.id;
-          if (type.id === H3_LONG_VIDEO.id) {
-            initVideoDirector(n);
-            rerenderNode(n.id, true);
-            queueSave(); commit();
-            return;
-          }
           const matching = wfOptions().filter((option) => (option.kinds || []).includes('video')
             && videoWorkflowType(option) === type.id);
           const defaultId = wfDefaultId(videoDefaultKey(type.id));
@@ -5594,7 +5582,6 @@
   async function generateVideo(n) {
     const g = n && n.type === 'video' ? n.gen : null;
     if (!g || g.busy) return;
-    if (g.videoType === H3_LONG_VIDEO.id) return runDirector(n);
     const upstreamPrompt = promptSegmentsOf(n).map((segment) => segment.text).filter(Boolean);
     const prompt = [...upstreamPrompt, String(g.prompt || '').trim()].filter(Boolean).join('\n\n');
     if (!prompt) { flash('先输入视频提示词'); return; }
@@ -10356,15 +10343,15 @@
       renderRefs(n);
       refreshVideoPreview(n);
     }
-    if (n.type === 'director' || n.gen?.videoType === H3_LONG_VIDEO.id) {
+    if (n.type === 'director') {
       const refs = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"] .director-linked-refs`);
-      if (refs && n.type === 'video') {
+      if (refs) {
         paintLongVideoRefs(n, refs);
         refs.closest('form').querySelectorAll('[data-h3-shot-common]').forEach((container) => {
           const shot = n.director.shots.find((item) => item.id === container.dataset.h3ShotCommon);
           if (shot) paintShotCommonRefs(n, shot, container);
         });
-      } else if (refs) refs.textContent = directorRefSummary(n);
+      }
     }
     const port = portCache.get(`${id}:in`);
     if (port) {
@@ -10488,7 +10475,7 @@
 
   function addDirectorNode(x, y) {
     const n = {
-      id: uid('director'), type: 'director', title: 'H3 导演台', x: Math.round(x), y: Math.round(y), w: 390,
+      id: uid('director'), type: 'director', title: 'H3 导演台', x: Math.round(x), y: Math.round(y), w: 500,
       director: { task: 'r2v', steps: 2, shots: [newDirectorShot()] },
     };
     state.nodes.push(n);
@@ -10530,12 +10517,7 @@
       .map((link) => getNode(link.from)).filter((node) => node?.type === 'image');
   }
 
-  function directorRefSummary(n) {
-    const names = directorLinkedImages(n).map((node) => node.title);
-    return names.length ? `共用参考图：${names.join('、')}` : '连接图片节点，为所有分镜添加共用参考图';
-  }
-
-  function directorInputsForVideo(n, graph, director) {
+  function directorInputsForTimeline(n, graph, director) {
     const native = director.native;
     const previous = native ? JSON.parse(native.timeline_data) : {};
     const publicRefs = longVideoCommonRefs(n).filter((ref) => ref.url);
@@ -10581,14 +10563,20 @@
     };
   }
 
-  function initVideoDirector(n) {
-    if (!n.director) {
-      n.director = {
-        steps: 2, continuity: true, overlap: 22,
-        shots: [{ ...newDirectorShot(), prompt: n.gen.prompt || '', seconds: n.gen.duration || 5 }],
-      };
+  function initDirectorTimeline(n) {
+    const director = n.director;
+    if (director.continuity === undefined) {
+      const timeline = director.native ? JSON.parse(director.native.timeline_data) : null;
+      if (timeline?.segments?.length) {
+        director.shots = timeline.segments.map((segment) => ({
+          ...segment, id: segment.id || uid('shot'), prompt: segment.prompt || '',
+          seconds: segment.durationSec || Number(((segment.frameCount || segment.length) / timeline.frameRate).toFixed(1)) || 5,
+        }));
+      }
+      director.continuity = timeline ? !!timeline.output?.continuityEnabled : true;
+      director.overlap = timeline?.output?.continuityOverlapFrames || 22;
     }
-    return n.director;
+    return director;
   }
 
   const uploadingH3Refs = new WeakSet();
@@ -10596,7 +10584,7 @@
   function longVideoCommonRefs(n) {
     const linked = directorLinkedImages(n);
     const refs = linked.map((image) => ({ key: image.id, url: image.dataURL, name: image.title, image }));
-    const inherited = n.gen.reference;
+    const inherited = n.director.reference;
     if (inherited && !linked.some((image) => image.dataURL === inherited)) {
       refs.push({ key: 'uploaded', url: inherited, name: '已上传图片' });
     }
@@ -10683,7 +10671,7 @@
       const input = document.createElement('input');
       input.type = 'checkbox';
       input.checked = usesCommonRef(shot, key);
-      input.disabled = !!n.gen.busy;
+      input.disabled = ['running', 'queued'].includes(n.status);
       input.setAttribute('aria-label', `使用公共参考图 ${name}`);
       input.onchange = () => {
         const excluded = new Set(shot.excludedCommonRefs || []);
@@ -10698,7 +10686,7 @@
   }
 
   async function uploadH3ShotImages(n, shot, files) {
-    if (!files.length || uploadingH3Refs.has(n) || n.gen.busy) return;
+    if (!files.length || uploadingH3Refs.has(n) || ['running', 'queued'].includes(n.status)) return;
     uploadingH3Refs.add(n);
     const current = () => getNode(n.id) === n && n.director.shots.includes(shot);
     let failure = '';
@@ -10746,14 +10734,14 @@
       remove.type = 'button';
       remove.textContent = '×';
       remove.setAttribute('aria-label', `移除参考图 ${name}`);
-      remove.disabled = !!n.gen.busy;
+      remove.disabled = ['running', 'queued'].includes(n.status);
       remove.onclick = () => {
         if (image) {
           state.links = state.links.filter((link) => !(link.from === image.id && link.to === n.id && link.toKey === 'in'));
           if (!state.links.some((link) => link.to === n.id)) n.linked = false;
           rerenderNode(image.id);
         }
-        if (url && url === n.gen.reference) n.gen.reference = '';
+        if (url && url === n.director.reference) n.director.reference = '';
         rerenderNode(n.id, true);
         queueSave(); commit();
       };
@@ -10768,18 +10756,16 @@
     });
   }
 
-  function buildLongVideoPanel(n) {
-    const d = initVideoDirector(n);
+  function buildDirectorTimeline(n) {
+    const d = initDirectorTimeline(n);
     const panel = document.createElement('div');
-    panel.className = 'gen-panel video-generator h3-long-video';
-    panel.dataset.panelFor = n.id;
-    panel.dataset.side = 'bottom';
+    panel.className = 'h3-director-timeline';
     panel.onpointerdown = (ev) => ev.stopPropagation();
     panel.innerHTML = `
       <form>
         <fieldset>
           <div class="director-controls">
-            <select aria-label="视频类型" name="mode"></select>
+            <label>采样 <select aria-label="采样步数" name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
             <button type="button" data-advanced>高级编辑</button>
           </div>
           <div class="h3-video-refbar">
@@ -10804,16 +10790,10 @@
     const fields = form.elements;
     const save = () => { queueSave(); commit(); };
     const redraw = () => { save(); rerenderNode(n.id, true); };
-    form.querySelector('fieldset').disabled = !!n.gen.busy || uploadingH3Refs.has(n);
-    const mode = fields.namedItem('mode');
-    for (const item of [...VIDEO_TYPE_OPTIONS, H3_LONG_VIDEO]) {
-      mode.add(Object.assign(document.createElement('option'), { textContent: item.label, value: item.id }));
-    }
-    mode.value = H3_LONG_VIDEO.id;
-    mode.onchange = () => {
-      n.gen.videoType = mode.value;
-      redraw();
-    };
+    form.querySelector('fieldset').disabled = ['running', 'queued'].includes(n.status) || uploadingH3Refs.has(n);
+    const steps = fields.namedItem('steps');
+    steps.value = d.steps;
+    steps.onchange = () => { d.steps = Number(steps.value); save(); };
     panel.querySelector('[data-advanced]').onclick = () => openDirectorEditor(n);
     panel.querySelector('[data-h3-upload]').onclick = () => loadLongVideoRefs(n, n.x - nodeWidth(n) - 120, n.y);
     panel.querySelector('[data-h3-choose]').onclick = (ev) => {
@@ -10909,16 +10889,7 @@
       n.h3OpenShot = shot.id;
       redraw();
     };
-    panel.querySelector('.director-status').textContent = uploadingH3Refs.has(n) ? '正在上传分镜参考图…' : n.gen.status || '';
-    if (n.director.report) {
-      const report = document.createElement('details');
-      const summary = document.createElement('summary');
-      summary.textContent = '运行报告';
-      const content = document.createElement('pre');
-      content.textContent = n.director.report;
-      report.append(summary, content);
-      form.appendChild(report);
-    }
+    panel.querySelector('.director-status').textContent = uploadingH3Refs.has(n) ? '正在上传分镜参考图…' : n.statusText || '';
     form.noValidate = true;
     form.onsubmit = (ev) => {
       ev.preventDefault();
@@ -10966,8 +10937,7 @@
         api('/h3-director-workflow.json'),
       ]);
       if (!dialog.open || getNode(n.id) !== n) return;
-      const directorInputs = n.type === 'video' ? directorInputsForVideo(n, graph, n.director)
-        : n.director.native || buildDirectorGraph(graph, n.director, '')['50'].inputs;
+      const directorInputs = directorInputsForTimeline(n, graph, n.director);
       const widgets = ['timeline_data', 'task_type', 'global_prompt', 'total_frames', 'frame_rate', 'width', 'height', 'ref_max_size']
         .map((name) => ({ name, value: directorInputs[name] }));
       for (const widget of widgets) {
@@ -10979,21 +10949,18 @@
           const value = Object.fromEntries(widgets.map(({ name, value }) => [name, value]));
           if (value.timeline_data === n.director.native?.timeline_data) return;
           n.director.native = value;
-          if (n.type === 'video') {
-            const timeline = JSON.parse(value.timeline_data);
-            if (timeline.segments?.length) {
-              const previous = new Map(n.director.shots.map((shot) => [shot.id, shot]));
-              n.director.shots = timeline.segments.map((segment) => ({
-                ...segment, id: segment.id || uid('shot'), prompt: segment.prompt || '',
-                excludedCommonRefs: previous.get(segment.id)?.excludedCommonRefs,
-                imageMentions: previous.get(segment.id)?.imageMentions,
-                seconds: segment.durationSec || Number(((segment.frameCount || segment.length) / timeline.frameRate).toFixed(1)) || 5,
-              }));
-            }
-            n.director.task = String(value.task_type).startsWith('r2v') ? 'r2v' : 't2v';
-            n.director.continuity = !!timeline.output?.continuityEnabled;
-            n.director.overlap = timeline.output?.continuityOverlapFrames || 5;
+          const timeline = JSON.parse(value.timeline_data);
+          if (timeline.segments?.length) {
+            const previous = new Map(n.director.shots.map((shot) => [shot.id, shot]));
+            n.director.shots = timeline.segments.map((segment) => ({
+              ...segment, id: segment.id || uid('shot'), prompt: segment.prompt || '',
+              excludedCommonRefs: previous.get(segment.id)?.excludedCommonRefs,
+              imageMentions: previous.get(segment.id)?.imageMentions,
+              seconds: segment.durationSec || Number(((segment.frameCount || segment.length) / timeline.frameRate).toFixed(1)) || 5,
+            }));
           }
+          n.director.continuity = !!timeline.output?.continuityEnabled;
+          n.director.overlap = timeline.output?.continuityOverlapFrames || 5;
           if (getNode(n.id) === n) queueSave();
         },
       };
@@ -11041,19 +11008,7 @@
   function buildDirectorBody(n) {
     const panel = document.createElement('div');
     panel.className = 'director-form';
-    panel.innerHTML = `
-      <div class="director-controls">
-        <label>采样 <select aria-label="采样步数"><option value="2">2 步</option><option value="4">4 步</option></select></label>
-        <button type="button" class="primary">打开导演台</button>
-      </div>
-      <div class="director-linked-refs"></div>
-      <div class="director-status" role="status"></div>`;
-    const steps = panel.querySelector('select');
-    steps.value = n.director.steps;
-    steps.onchange = () => { n.director.steps = Number(steps.value); queueSave(); commit(); };
-    panel.querySelector('button').onclick = () => openDirectorEditor(n);
-    panel.querySelector('.director-linked-refs').textContent = directorRefSummary(n);
-    panel.querySelector('.director-status').textContent = n.statusText || '';
+    panel.appendChild(buildDirectorTimeline(n));
     for (const artifact of n.artifacts || []) {
       const player = document.createElement('video');
       player.controls = true;
@@ -11076,23 +11031,15 @@
 
 
   async function runDirector(n) {
-    const video = n.type === 'video';
-    if (n.status === 'running' || n.status === 'queued' || n.gen?.busy || uploadingH3Refs.has(n)) return;
+    if (n.status === 'running' || n.status === 'queued' || uploadingH3Refs.has(n)) return;
     const director = structuredClone(n.director);
-    if (!video && !director.native) return;
-    if (video && director.shots.some((shot) => !shot.prompt.trim())) {
+    if (director.shots.some((shot) => !shot.prompt.trim())) {
       flash('请填写每个分镜的提示词');
       return;
     }
     n.status = 'running';
     n.statusText = '正在提交…';
-    if (video) {
-      n.gen.busy = true;
-      n.gen.status = n.statusText;
-      resetProgress(n);
-    }
-    const job = newJob(n, video ? 'video' : 'wf', { title: n.title });
-    if (video) n.job = n.gen.job = job;
+    const job = newJob(n, 'wf', { title: n.title });
     const canceled = () => job.phase === 'canceled' || getNode(n.id) !== n;
     updateDirectorEditorStatus(n);
     rerenderNode(n.id, true);
@@ -11100,15 +11047,14 @@
       const graph = await api('/h3-director-workflow.json');
       if (canceled()) return;
       if (!graph['50']) throw new Error(graph.error || '导演台工作流加载失败');
-      const native = video ? directorInputsForVideo(n, graph, director) : director.native;
+      const native = directorInputsForTimeline(n, graph, director);
       const taskKey = String(native.task_type).split(' ')[0];
-      const useReferences = taskKey === 'r2v' || (video && taskKey === 'mixed');
-      const publicRefs = video ? longVideoCommonRefs(n)
-        : directorLinkedImages(n).map((image) => ({ key: image.id, image, url: image.dataURL, name: image.title }));
+      const useReferences = taskKey === 'r2v' || taskKey === 'mixed';
+      const publicRefs = longVideoCommonRefs(n);
       const linkedRefs = new Map();
       if (useReferences) {
         for (const { key, url, image, name } of publicRefs) {
-          if (video && !director.shots.some((shot) => usesCommonRef(shot, key))) continue;
+          if (!director.shots.some((shot) => usesCommonRef(shot, key))) continue;
           if (!url) throw new Error(`图片节点「${name}」还没有图片`);
           let ref;
           if (image) {
@@ -11131,22 +11077,22 @@
       for (const [i, segment] of (timeline.segments || []).entries()) {
         const shot = shotsById.get(segment.id);
         if (!useReferences) {
-          if (video && Object.keys(shot?.imageMentions || {}).some((label) => segment.prompt.includes(`@[${label}]`))) {
+          if (Object.keys(shot?.imageMentions || {}).some((label) => segment.prompt.includes(`@[${label}]`))) {
             throw new Error(`分镜 ${i + 1} 的提示词引用了未勾选或已移除的参考图`);
           }
           continue;
         }
         const segmentTask = String(segment.taskType || taskKey).split(' ')[0];
-        if (video && !['r2v', 't2v', 'mixed'].includes(segmentTask)) continue;
+        if (!['r2v', 't2v', 'mixed'].includes(segmentTask)) continue;
         const refs = (segment.refs || []).filter((ref) => ref.imageFile || ref.imageB64);
-        const selected = [...linkedRefs].filter(([key]) => !video || usesCommonRef(shot || {}, key));
+        const selected = [...linkedRefs].filter(([key]) => usesCommonRef(shot || {}, key));
         const occupied = new Set([...globalRefs, ...refs].map((ref) => Number(ref.index)));
         const free = Array.from({ length: H3_DIRECTOR_MAX_REFS }, (_, index) => index).filter((index) => !occupied.has(index));
         if (selected.length > free.length) {
           throw new Error(`分镜 ${i + 1} 最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图，包括公共参考图`);
         }
         segment.refs = [...refs, ...selected.map(([, ref], index) => ({ ...ref, index: free[index] }))];
-        if (video && shot?.imageMentions) {
+        if (shot?.imageMentions) {
           const slots = new Map(refs.map((ref) => [shotRefKey(ref), Number(ref.index)]));
           selected.forEach(([key], index) => slots.set(key, free[index]));
           segment.prompt = segment.prompt.replace(/@\[([^\]\n]+)\]/g, (token, label) => {
@@ -11156,11 +11102,9 @@
             return `<Picture ${slots.get(key) + 1}>`;
           });
         }
-        if (video) {
-          const hasRefs = segment.refs.length || globalRefs.length || segment.refVideos?.length || segment.refAudios?.length
-            || (timeline.global?.commonEnabled && (timeline.global.refVideos?.length || timeline.global.refAudios?.length));
-          segment.taskType = hasRefs ? 'r2v' : 't2v';
-        }
+        const hasRefs = segment.refs.length || globalRefs.length || segment.refVideos?.length || segment.refAudios?.length
+          || (timeline.global?.commonEnabled && (timeline.global.refVideos?.length || timeline.global.refAudios?.length));
+        segment.taskType = hasRefs ? 'r2v' : 't2v';
       }
       Object.assign(graph['50'].inputs, native, {
         timeline_data: JSON.stringify(timeline),
@@ -11180,7 +11124,6 @@
       }
       n.status = 'queued';
       n.statusText = '排队中';
-      if (video) n.gen.status = n.statusText;
       updateDirectorEditorStatus(n);
       patchJob(job, { phase: 'queued', pid: result.prompt_id });
       const seenDirectorEvents = {};
@@ -11188,10 +11131,6 @@
         patchJob(job, { phase: phase === '生成中' ? 'running' : 'queued', secs, progress });
         if (getNode(n.id) !== n) return;
         n.statusText = `${phase}${pctText(progress)}`;
-        if (video) {
-          n.gen.status = n.statusText;
-          setProgress(n, progress);
-        }
         const status = nodesEl.querySelector(`[data-id="${CSS.escape(n.id)}"] .director-status`);
         if (status) status.textContent = n.statusText;
         updateDirectorEditorStatus(n, progress);
@@ -11203,14 +11142,8 @@
         if (getNode(n.id) !== n) return;
         n.status = message ? 'error' : 'done';
         n.statusText = message || '视频已生成';
-        if (video) {
-          n.gen.busy = false;
-          n.gen.status = n.statusText;
-          clearProgress(n);
-        }
         if (videos.length) {
           n.artifacts = videos;
-          if (video) { n.videoIndex = 0; syncOutputs(n); }
           n.director.report = texts.filter((item) => String(item.node) === '52').map((item) => item.text).join('\n');
         }
         updateDirectorEditorStatus(n);
@@ -11231,11 +11164,6 @@
       n.status = 'error';
       n.statusText = `提交失败：${err.message}`;
       finishJob(job, 'error', err.message);
-      if (video) {
-        n.gen.busy = false;
-        n.gen.status = n.statusText;
-        clearProgress(n);
-      }
       updateDirectorEditorStatus(n);
       rerenderNode(n.id, true);
     }
@@ -11977,7 +11905,6 @@
         if (n.type === 'video') {
           n.pollOff = true;
           n.status = 'idle'; n.statusText = '已取消';
-          updateDirectorEditorStatus(n);
           rerenderNode(n.id);
         } else refreshGenPanel(n);
       }
@@ -12716,7 +12643,7 @@
     // 动态图片组容量：不存的话刷新后多图连接又退回「只认第一张」
     autogrow: n.autogrow && n.autogrow.length ? n.autogrow : undefined,
     artifacts: n.artifacts, status: 'idle',
-    statusText: (n.type === 'director' || n.gen?.videoType === H3_LONG_VIDEO.id) && (n.status === 'running' || n.status === 'queued')
+    statusText: (n.type === 'director') && (n.status === 'running' || n.status === 'queued')
       ? '' : n.statusText,
     // 纯图片节点：只放一张图，不挂下面的生成面板。丢了它刷新后图片下面
     // 会突然长出一整块提示词 / 工作流 / 生成，节点高度也跟着变，画布布局就乱了
@@ -12802,6 +12729,17 @@
     const beforeLinks = (data.links || []).length;
     state.nodes = data.nodes.map((n) => {
       const node = { ...n, status: 'idle', timer: null };
+      if (node.type === 'video' && node.gen?.videoType === 'h3_long') {
+        node.type = 'director';
+        node.title = node.title === '视频' ? 'H3 导演台' : node.title;
+        node.w = Math.max(460, node.w || 0);
+        node.director = node.director || {
+          steps: 2, continuity: true, overlap: 22,
+          shots: [{ ...newDirectorShot(), prompt: node.gen.prompt || '', seconds: node.gen.duration || 5 }],
+        };
+        node.director.reference = node.gen.reference || '';
+        delete node.gen;
+      }
       if ((node.type === 'image' || node.type === 'video') && data.mediaDisplayScale !== MEDIA_NODE_SCALE) {
         const factor = MEDIA_NODE_SCALE / (Number(data.mediaDisplayScale) || 1);
         if (node.w > 0) node.w *= factor;
@@ -14811,7 +14749,7 @@
     const dst = getNode(toId);
     if (!dst) return;
     const items = [];
-    if (dst.type === 'director' || dst.gen?.videoType === H3_LONG_VIDEO.id) {
+    if (dst.type === 'director') {
       items.push(['加载图片并连线…', () => {
         const p = screenToWorld(clientX, clientY);
         loadLongVideoRefs(dst, p.x - 60, p.y - 60);
