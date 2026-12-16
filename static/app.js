@@ -141,7 +141,6 @@
     copy.status = 'idle';
     copy.statusText = '';
     copy.pid = null;
-    if (copy.type === 'director') delete copy.directorUpload;
     copy.timer = null;       // 运行态不复制，避免两个节点轮询同一个任务
     copy.progress = null;
     if (copy.gen) { copy.gen.busy = false; copy.gen.pid = null; }
@@ -2101,15 +2100,17 @@
     wrap.onclick = (ev) => { if (ev.target === wrap) done(); };
   }
 
-  function pollPrompt(pid, onTick, onDone) {
+  function pollPrompt(pid, onTick, onDone, onDirectorEvents) {
     const t0 = Date.now();
     let lostPolls = 0;
     // 取消之后，那一两次「已经在飞」的请求回来照样会走完 then —— 不挡的话它会把
     // 「已取消」刷成「生成中」，甚至按中断报错。停机后一律不许再回调。
     let stopped = false;
     const timer = setInterval(async () => {
-      const res = await api(`/api/job?pid=${encodeURIComponent(pid)}`);
+      const directorQuery = onDirectorEvents ? '&director=1' : '';
+      const res = await api(`/api/job?pid=${encodeURIComponent(pid)}${directorQuery}`);
       if (stopped) return;
+      if (res.director_events) onDirectorEvents?.(res.director_events);
       const secs = Math.round((Date.now() - t0) / 1000);
       // 第 4 个参数是「哪里报错」：服务端从 execution_error 里拆出来的节点 id / 标题 / 异常。
       // 少了它，前端只能拿到一坨字符串，说不清是哪个节点坏的。
@@ -10434,6 +10435,8 @@
 
   function removeNode(id) {
     const gone = getNode(id);
+    const directorEditor = document.getElementById('h3DirectorEditor');
+    if (directorEditor?._directorNode === gone) directorEditor.close();
     const targets = state.links.filter((link) => link.from === id).map((link) => link.to);
     if (gone && gone.timer) clearInterval(gone.timer);   // 先停轮询再移除，否则定时器会一直查
     if (slotSheetNode === id) closeSlotSheet();
@@ -10513,164 +10516,141 @@
     return names.length ? `共用参考图（接在分镜上传图之后）：${names.join('、')}` : '连接图片节点，为所有分镜添加共用参考图';
   }
 
-  function buildDirectorBody(n) {
-    const form = document.createElement('form');
-    form.className = 'director-form';
-    form.innerHTML = `
-      <fieldset>
-        <div class="director-controls">
-          <label>模式 <select name="task"><option value="r2v">参考主体生视频</option><option value="t2v">文生视频</option></select></label>
-          <label>采样 <select name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
-          <span>9:16 · 24 fps</span>
-        </div>
-        <div class="director-linked-refs"></div>
-        <div class="director-shots"></div>
-        <div class="director-controls">
-          <button type="button" class="director-add">＋ 分镜</button>
-          <button type="submit" class="primary">生成视频</button>
-        </div>
-      </fieldset>
-      <div class="director-status" role="status"></div>`;
-    const d = n.director;
-    const linkedRefs = form.querySelector('.director-linked-refs');
-    linkedRefs.hidden = d.task !== 'r2v';
-    linkedRefs.textContent = directorRefSummary(n);
-    const fieldset = form.querySelector('fieldset');
-    fieldset.disabled = n.status === 'running' || n.status === 'queued' || !!n.directorUpload;
-    const saveEdit = () => { queueSave(); commit(); };
-    const redraw = () => { saveEdit(); rerenderNode(n.id, true); };
-    const task = form.elements.task;
-    task.value = d.task;
-    task.onchange = () => { d.task = task.value; redraw(); };
-    const steps = form.elements.steps;
-    steps.value = d.steps;
-    steps.onchange = () => { d.steps = Number(steps.value); saveEdit(); };
-    form.querySelector('.director-add').onclick = () => { d.shots.push(newDirectorShot()); redraw(); };
-    const status = form.querySelector('.director-status');
-    status.textContent = n.statusText || '';
-    const shots = form.querySelector('.director-shots');
-    shots.addEventListener('wheel', (ev) => {
-      if (shots.scrollHeight > shots.clientHeight) ev.stopPropagation();
-    }, { passive: true });
-    d.shots.forEach((shot, index) => {
-      const row = document.createElement('section');
-      row.className = 'director-shot';
-      row.innerHTML = `
-        <div class="director-controls">
-          <strong>分镜 ${index + 1}</strong>
-          <label>秒 <input name="seconds" type="number" min="1" max="4166" step="1" required></label>
-          <button type="button" class="director-remove">删除</button>
-        </div>
-        <textarea rows="3" aria-label="分镜 ${index + 1} 提示词" placeholder="描述画面、动作、运镜和声音" required></textarea>`;
-      const seconds = row.querySelector('input');
-      seconds.value = shot.seconds;
-      seconds.oninput = () => { if (seconds.validity.valid) shot.seconds = seconds.valueAsNumber; };
-      seconds.onchange = saveEdit;
-      const prompt = row.querySelector('textarea');
-      prompt.value = shot.prompt;
-      prompt.oninput = () => { shot.prompt = prompt.value; queueSave(); };
-      prompt.onchange = saveEdit;
-      const remove = row.querySelector('.director-remove');
-      remove.disabled = d.shots.length === 1;
-      remove.onclick = () => { d.shots.splice(index, 1); redraw(); };
-      if (d.task === 'r2v') {
-        const upload = document.createElement('label');
-        upload.textContent = '参考图';
-        const file = document.createElement('input');
-        file.type = 'file';
-        file.accept = 'image/*';
-        file.multiple = true;
-        file.disabled = shot.refs.length >= H3_DIRECTOR_MAX_REFS;
-        file.onchange = () => uploadDirectorRefs(n, shot, [...file.files]);
-        upload.appendChild(file);
-        row.appendChild(upload);
-        shot.refs.forEach((ref, refIndex) => {
-          const refRow = document.createElement('div');
-          refRow.className = 'director-controls';
-          const name = document.createElement('span');
-          name.textContent = `<Picture ${refIndex + 1}> ${ref.fileName}`;
-          const clear = document.createElement('button');
-          clear.type = 'button';
-          clear.textContent = '移除';
-          clear.setAttribute('aria-label', `移除参考图 ${refIndex + 1}`);
-          clear.onclick = () => { shot.refs.splice(refIndex, 1); redraw(); };
-          refRow.append(name, clear);
-          row.appendChild(refRow);
-        });
+  async function openDirectorEditor(n) {
+    if (document.getElementById('h3DirectorEditor')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'h3DirectorEditor';
+    dialog.className = 'director-editor';
+    dialog.innerHTML = `
+      <header><strong>H3 导演台</strong><span role="status">正在加载原版导演台…</span>
+        <button type="button" data-run class="primary" disabled>生成视频</button>
+        <button type="button" data-close aria-label="关闭导演台">关闭</button>
+      </header>
+      <div class="director-editor-content"></div>`;
+    document.body.appendChild(dialog);
+    dialog.show();
+    let editor;
+    dialog.querySelector('[data-close]').onclick = () => dialog.close();
+    dialog.onclose = () => {
+      if (editor) {
+        editor.flushTimelineSync();
+        editor.destroy();
       }
-      shots.appendChild(row);
-    });
-    form.onsubmit = (ev) => { ev.preventDefault(); runDirector(n); };
+      dialog.remove();
+      if (getNode(n.id) === n) { queueSave(); commit(); }
+    };
+    const status = dialog.querySelector('[role=status]');
+    const run = dialog.querySelector('[data-run]');
+    try {
+      const [{ MiniMaxH3DirectorEditor }, graph] = await Promise.all([
+        import('/api/h3-director/minimax_timeline.js'),
+        api('/h3-director-workflow.json'),
+      ]);
+      if (!dialog.open || getNode(n.id) !== n) return;
+      const directorInputs = n.director.native || buildDirectorGraph(graph, n.director, '')['50'].inputs;
+      const widgets = ['timeline_data', 'task_type', 'global_prompt', 'total_frames', 'frame_rate', 'width', 'height', 'ref_max_size']
+        .map((name) => ({ name, value: directorInputs[name] }));
+      for (const widget of widgets) {
+        if (Array.isArray(widget.value)) widget.value = JSON.parse(directorInputs.timeline_data)[widget.name];
+      }
+      const host = {
+        id: 50, widgets, inputs: [], size: [900, 700],
+        setDirtyCanvas() {
+          const value = Object.fromEntries(widgets.map(({ name, value }) => [name, value]));
+          if (value.timeline_data === n.director.native?.timeline_data) return;
+          n.director.native = value;
+          if (getNode(n.id) === n) queueSave();
+        },
+      };
+      const container = dialog.querySelector('.director-editor-content');
+      editor = new MiniMaxH3DirectorEditor(host, container, {});
+      run.onclick = () => { editor.flushTimelineSync(); runDirector(n); };
+      dialog._directorNode = n;
+      dialog._directorEditor = editor;
+      const linkedImages = directorLinkedImages(n).filter((image) => image.dataURL);
+      if (linkedImages.length) {
+        const strip = document.createElement('div');
+        strip.className = 'director-editor-refs';
+        strip.textContent = '画布连入的共用参考图';
+        for (const image of linkedImages) {
+          const thumbnail = document.createElement('img');
+          thumbnail.src = image.dataURL;
+          thumbnail.alt = image.title;
+          strip.appendChild(thumbnail);
+        }
+        container.before(strip);
+      }
+      updateDirectorEditorStatus(n);
+    } catch (err) {
+      status.textContent = `导演台加载失败：${err.message}`;
+    }
+  }
+
+  function updateDirectorEditorStatus(n, progress) {
+    const dialog = document.getElementById('h3DirectorEditor');
+    if (dialog?._directorNode !== n) return;
+    const busy = n.status === 'running' || n.status === 'queued';
+    dialog.querySelector('[data-run]').disabled = busy;
+    dialog.querySelector('[role=status]').textContent = n.statusText || '';
+    if (n.status === 'error') dialog._directorEditor.setRunError(n.statusText);
+    else if (typeof progress === 'number' || n.status === 'done') {
+      const done = n.status === 'done';
+      const value = done ? 100 : progress;
+      dialog._directorEditor.setRunProgress({
+        phase: done ? 'done' : 'sample', phase_label: n.statusText,
+        phase_value: value, phase_max: 100, overall_value: value, overall_max: 100,
+      });
+    }
+  }
+
+  function buildDirectorBody(n) {
+    const panel = document.createElement('div');
+    panel.className = 'director-form';
+    panel.innerHTML = `
+      <div class="director-controls">
+        <label>采样 <select aria-label="采样步数"><option value="2">2 步</option><option value="4">4 步</option></select></label>
+        <button type="button" class="primary">打开导演台</button>
+      </div>
+      <div class="director-linked-refs"></div>
+      <div class="director-status" role="status"></div>`;
+    const steps = panel.querySelector('select');
+    steps.value = n.director.steps;
+    steps.onchange = () => { n.director.steps = Number(steps.value); queueSave(); commit(); };
+    panel.querySelector('button').onclick = () => openDirectorEditor(n);
+    panel.querySelector('.director-linked-refs').textContent = directorRefSummary(n);
+    panel.querySelector('.director-status').textContent = n.statusText || '';
     for (const artifact of n.artifacts || []) {
       const player = document.createElement('video');
       player.controls = true;
       player.preload = 'metadata';
       player.src = artifactURL(artifact);
       player.onpointerdown = (ev) => ev.stopPropagation();
-      form.appendChild(player);
+      panel.appendChild(player);
     }
-    if (d.report) {
+    if (n.director.report) {
       const report = document.createElement('details');
       const summary = document.createElement('summary');
       summary.textContent = '运行报告';
       const content = document.createElement('pre');
-      content.textContent = d.report;
+      content.textContent = n.director.report;
       report.append(summary, content);
-      form.appendChild(report);
+      panel.appendChild(report);
     }
-    return form;
+    return panel;
   }
 
-  async function uploadDirectorRefs(n, shot, files) {
-    if (!files.length || n.directorUpload) return;
-    if (shot.refs.length + files.length > H3_DIRECTOR_MAX_REFS) {
-      n.statusText = `每个分镜最多上传 ${H3_DIRECTOR_MAX_REFS} 张参考图`;
-      rerenderNode(n.id, true);
-      return;
-    }
-    n.directorUpload = true;
-    n.statusText = '正在上传参考图…';
-    rerenderNode(n.id, true);
-    try {
-      for (const file of files) {
-        const fd = new FormData();
-        fd.append('image', file, file.name);
-        const result = await api('/api/upload', { method: 'POST', body: fd });
-        if (!result.ok || !result.image) throw new Error(result.error || '上传失败');
-        shot.refs.push({
-          imageFile: [result.subfolder, result.image].filter(Boolean).join('/'), fileName: file.name,
-          type: result.type || 'input', subfolder: result.subfolder || '',
-        });
-      }
-      n.statusText = '';
-    } catch (err) {
-      n.statusText = `上传参考图失败：${err.message}`;
-    } finally {
-      n.directorUpload = false;
-      if (getNode(n.id) === n) {
-        rerenderNode(n.id, true); queueSave(); commit();
-      }
-    }
-  }
 
   async function runDirector(n) {
-    if (n.status === 'running' || n.status === 'queued' || n.directorUpload) return;
+    if (n.status === 'running' || n.status === 'queued') return;
     const director = structuredClone(n.director);
-    const linkedImages = director.task === 'r2v' ? directorLinkedImages(n) : [];
-    const badShot = director.shots.findIndex((shot) => !shot.prompt.trim()
-      || (director.task === 'r2v' && !shot.refs.length && !linkedImages.length));
-    if (badShot >= 0) {
-      n.statusText = `请补全分镜 ${badShot + 1} 的提示词${n.director.task === 'r2v' ? '和参考图' : ''}`;
-      rerenderNode(n.id, true);
-      return;
-    }
+    const native = director.native;
+    if (!native) return;
+    const linkedImages = String(native.task_type).startsWith('r2v') ? directorLinkedImages(n) : [];
     n.status = 'running';
     n.statusText = '正在提交…';
+    updateDirectorEditorStatus(n);
     rerenderNode(n.id, true);
     try {
-      if (director.shots.some((shot) => director.task === 'r2v' && shot.refs.length + linkedImages.length > H3_DIRECTOR_MAX_REFS)) {
-        throw new Error(`每个分镜最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图，包括共用参考图`);
-      }
       const linkedRefs = [];
       for (const image of linkedImages) {
         if (!image.dataURL) throw new Error(`图片节点「${image.title}」还没有图片`);
@@ -10681,11 +10661,30 @@
           fileName: image.filename || filename, type: 'input', subfolder,
         });
       }
-      for (const shot of director.shots) shot.refs.push(...linkedRefs);
       const template = await api('/h3-director-workflow.json');
       if (!template['50']) throw new Error(template.error || '导演台工作流加载失败');
-      const graph = buildDirectorGraph(template, director,
-        `infisheet-${state.projectId || state.bootAt}-${n.id}`);
+      const graph = template;
+      const timeline = JSON.parse(native.timeline_data);
+      if (linkedRefs.length) {
+        for (const segment of timeline.segments || []) {
+          const refs = segment.refs || [];
+          if (refs.length + linkedRefs.length > H3_DIRECTOR_MAX_REFS) {
+            throw new Error(`每个素材组最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图，包括共用参考图`);
+          }
+          const used = new Set(refs.map((ref) => ref.index));
+          segment.refs = [...refs, ...linkedRefs.map((ref) => {
+            const index = Array.from({ length: H3_DIRECTOR_MAX_REFS }, (_, i) => i).find((i) => !used.has(i));
+            used.add(index);
+            return { ...ref, index };
+          })];
+        }
+      }
+      Object.assign(graph['50'].inputs, native, {
+        timeline_data: JSON.stringify(timeline),
+        cache_name: `infisheet-${state.projectId || state.bootAt}-${n.id}`,
+      });
+      graph['114'].inputs.value = director.steps;
+      delete graph['30'];
       if (getNode(n.id) !== n) return;
       const result = await postJson('/api/run', { graph });
       if (!result.ok || !result.prompt_id) {
@@ -10694,14 +10693,17 @@
       }
       n.status = 'queued';
       n.statusText = '排队中';
+      updateDirectorEditorStatus(n);
       const job = newJob(n, 'wf', { title: n.title });
       job.pid = result.prompt_id;
+      const seenDirectorEvents = {};
       job.poll = pollPrompt(result.prompt_id, (phase, secs, progress) => {
         patchJob(job, { phase: phase === '生成中' ? 'running' : 'queued', secs, progress });
         if (getNode(n.id) !== n) return;
         n.statusText = `${phase}${pctText(progress)}`;
         const status = nodesEl.querySelector(`[data-id="${CSS.escape(n.id)}"] .director-status`);
         if (status) status.textContent = n.statusText;
+        updateDirectorEditorStatus(n, progress);
       }, (artifacts, error, _secs, detail, texts) => {
         job.poll = null;
         const videos = artifacts.filter((artifact) => artifact.kind === 'video' && String(artifact.node) === '15');
@@ -10714,13 +10716,24 @@
           n.artifacts = videos;
           n.director.report = texts.filter((item) => String(item.node) === '52').map((item) => item.text).join('\n');
         }
+        updateDirectorEditorStatus(n);
         rerenderNode(n.id, true); queueSave(); commit();
+      }, (events) => {
+        const dialog = document.getElementById('h3DirectorEditor');
+        if (dialog?._directorNode !== n) return;
+        for (const [type, event] of Object.entries(events)) {
+          if (seenDirectorEvents[type] === event.id) continue;
+          seenDirectorEvents[type] = event.id;
+          if (type === 'progress') dialog._directorEditor.setRunProgress(event.detail);
+          if (type === 'preview') dialog._directorEditor.setLiveSamplePreview(event.detail);
+        }
       });
       if (getNode(n.id) === n) rerenderNode(n.id, true);
     } catch (err) {
       if (getNode(n.id) !== n) return;
       n.status = 'error';
       n.statusText = `提交失败：${err.message}`;
+      updateDirectorEditorStatus(n);
       rerenderNode(n.id, true);
     }
   }
@@ -11467,6 +11480,7 @@
       if (n.type === 'director') {
         n.status = 'idle';
         n.statusText = '已取消';
+        updateDirectorEditorStatus(n);
         rerenderNode(n.id, true);
       }
       if (n.type === 'wf') {
@@ -12198,7 +12212,7 @@
     // 动态图片组容量：不存的话刷新后多图连接又退回「只认第一张」
     autogrow: n.autogrow && n.autogrow.length ? n.autogrow : undefined,
     artifacts: n.artifacts, status: 'idle',
-    statusText: n.type === 'director' && (n.status === 'running' || n.status === 'queued' || n.directorUpload)
+    statusText: n.type === 'director' && (n.status === 'running' || n.status === 'queued')
       ? '' : n.statusText,
     // 纯图片节点：只放一张图，不挂下面的生成面板。丢了它刷新后图片下面
     // 会突然长出一整块提示词 / 工作流 / 生成，节点高度也跟着变，画布布局就乱了
@@ -12275,6 +12289,7 @@
 
   function load(data) {
     if (!data || !Array.isArray(data.nodes)) return false;
+    document.getElementById('h3DirectorEditor')?.close();
     const storyboardPage = document.getElementById('storyboardPage');
     if (!undoStack.applying) storyboardPage?.close();
     else closePopMenu();

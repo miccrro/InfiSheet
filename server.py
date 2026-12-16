@@ -427,6 +427,7 @@ PROGRESS_CLIENT = "canvas-progress"
 PROGRESS: dict[str, int] = {}
 PROGRESS_NODES: dict[str, dict[str, tuple[float, float]]] = {}
 PROGRESS_LOCK = threading.Lock()
+DIRECTOR_EVENTS: dict[str, dict] = {}
 _ws_started = False
 _ws_sock = None
 _ws_lock = threading.Lock()
@@ -536,6 +537,7 @@ def _ws_loop() -> None:
             if b" 101 " not in head.split(b"\r\n", 1)[0]:
                 raise ConnectionError("websocket handshake failed")
             sock.settimeout(None)
+            executing = ("", "")
             while True:
                 opcode, data = _ws_read_frame(sock)
                 if opcode == 8:
@@ -548,6 +550,23 @@ def _ws_loop() -> None:
                 try:
                     msg = json.loads(data.decode("utf-8"))
                 except ValueError:      # 半个帧 / 非 JSON：跳过这一条，别把整条连接带崩
+                    continue
+                event_type = msg.get("type")
+                if event_type == "executing":
+                    detail = msg.get("data") or {}
+                    executing = (str(detail.get("prompt_id") or ""), str(detail.get("node") or ""))
+                elif event_type in ("minimax_director_progress", "minimax_director_preview"):
+                    detail = msg.get("data") or {}
+                    pid, node = executing
+                    if pid and node and str(detail.get("node_id")) == node:
+                        kind = event_type.removeprefix("minimax_director_")
+                        with PROGRESS_LOCK:
+                            # The editor needs only the latest frame and progress update for each job.
+                            if pid not in DIRECTOR_EVENTS and len(DIRECTOR_EVENTS) >= 4:
+                                DIRECTOR_EVENTS.pop(next(iter(DIRECTOR_EVENTS)))
+                            DIRECTOR_EVENTS.setdefault(pid, {})[kind] = {
+                                "id": time.monotonic_ns(), "detail": detail,
+                            }
                     continue
                 if msg.get("type") in ("execution_success", "execution_error", "execution_interrupted"):
                     d = msg.get("data") or {}
@@ -3317,8 +3336,50 @@ class Handler(BaseHTTPRequestHandler):
             extra["Cache-Control"] = "public, max-age=86400"
         self._send(200, target.read_bytes(), ctype, extra)
 
+    def director_proxy(self, path, method, query=None):
+        """Serve the installed H3 editor and forward only its ComfyUI API calls."""
+        prefix = "/api/h3-director/"
+        route = path.removeprefix(prefix)
+        if method == "GET" and re.fullmatch(r"minimax_[a-z0-9_]+\.js", route):
+            status, _, body = comfy_request(
+                "GET", f"/extensions/ComfyUI_MiniMaxH3_Director/{route}"
+            )
+            if status != 200:
+                return self.fail("无法加载 ComfyUI 的 MiniMax H3 导演台组件", status)
+            body = body.replace(b"../../scripts/app.js", b"/h3-director-host.mjs")
+            body = body.replace(b"../../scripts/api.js", b"/h3-director-host.mjs")
+            if route == "minimax_timeline.js":
+                body += b"\nexport { MiniMaxH3DirectorEditor };\n"
+            return self._send(200, body, "text/javascript; charset=utf-8")
+        gets = {"download_pack", "list_input_media", "lora_previews", "lora_preview"}
+        posts = {
+            "clear_segment_cache", "detect_shots", "enhance", "enhance_models",
+            "export_pack", "extract_frames", "extract_reference_audio", "first_pass_cache_status",
+            "get_template", "image_b64", "import_pack", "prepare_reference_audio_chunk",
+            "probe_video", "unload_model", "upload_chunk",
+        }
+        if route in (gets if method == "GET" else posts):
+            target = "/minimax/director/" + route
+        elif method == "GET" and route == "lora-info":
+            target = "/object_info/LoraLoader"
+        elif method == "POST" and route == "upload-image":
+            target = "/upload/image"
+        else:
+            return self.fail("导演台接口不存在", 404)
+        if query:
+            target += "?" + urllib.parse.urlencode(query, doseq=True)
+        payload = self.read_body() if method == "POST" else None
+        status, headers, body = comfy_request(
+            method, target, payload, content_type=self.headers.get("Content-Type", "application/json"),
+            timeout=120,
+        )
+        extra = {k: v for k, v in headers.items() if k.lower() == "content-disposition"}
+        return self._send(status, body, headers.get("Content-Type", "application/octet-stream"), extra)
+
     # ---------- GET 接口 ----------
     def api_get(self, path: str, query: dict):
+        if path.startswith("/api/h3-director/"):
+            return self.director_proxy(path, "GET", query)
         if path == "/api/logs":
             try:
                 limit = int((query.get("limit") or ["200"])[0])
@@ -3536,6 +3597,10 @@ class Handler(BaseHTTPRequestHandler):
             log_job_status(pid, out)
             with PROGRESS_LOCK:
                 pct = PROGRESS.get(pid)
+                if (query.get("director") or [""])[0] == "1":
+                    out["director_events"] = dict(DIRECTOR_EVENTS.get(pid, {}))
+                    if out.get("status") not in ("running", "queued", "unknown"):
+                        DIRECTOR_EVENTS.pop(pid, None)
             # websocket 一个数都没报（或者整条链路哑了）时，去 ComfyUI 控制台日志里读
             # tqdm 的百分比兜底——这是用户提的那条路：它亲口打印的数字，最不容易漏。
             # 只在跑着/排着的时候读：已经结束的任务读出来也没有意义，还白花一次请求。
@@ -3653,6 +3718,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- POST 接口 ----------
     def api_post(self, path: str):
+        if path.startswith("/api/h3-director/"):
+            return self.director_proxy(path, "POST")
         if path == "/mcp":
             return self.mcp_post()
 
