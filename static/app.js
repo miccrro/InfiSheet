@@ -10358,7 +10358,8 @@
     }
     if (n.type === 'director' || n.gen?.videoType === H3_LONG_VIDEO.id) {
       const refs = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"] .director-linked-refs`);
-      if (refs) refs.textContent = directorRefSummary(n);
+      if (refs && n.type === 'video') paintLongVideoRefs(n, refs);
+      else if (refs) refs.textContent = directorRefSummary(n);
     }
     const port = portCache.get(`${id}:in`);
     if (port) {
@@ -10532,7 +10533,7 @@
   function directorInputsForVideo(n, graph, director) {
     const native = director.native;
     const previous = native ? JSON.parse(native.timeline_data) : {};
-    const hasRefs = directorLinkedImages(n).length > 0 || previous.global?.refs?.length
+    const hasRefs = directorLinkedImages(n).length > 0 || n.gen.reference || previous.global?.refs?.length
       || director.shots.some((shot) => shot.refs?.length);
     const task = hasRefs ? 'r2v' : 't2v';
     const base = buildDirectorGraph(graph, { ...director, task }, '')['50'].inputs;
@@ -10581,6 +10582,57 @@
     return n.director;
   }
 
+  function paintLongVideoRefs(n, container) {
+    container.replaceChildren();
+    const linked = directorLinkedImages(n);
+    const inherited = n.gen.reference;
+    const refs = linked.map((image) => ({ url: image.dataURL, name: image.title, image }));
+    if (inherited && !linked.some((image) => image.dataURL === inherited)) {
+      refs.push({ url: inherited, name: '已上传图片' });
+    }
+    if (!refs.length) {
+      container.textContent = '上传图片、从画布选图，或直接连线';
+      return;
+    }
+    for (const { url, name, image } of refs) {
+      const tile = document.createElement('div');
+      tile.className = 'h3-video-ref';
+      if (url) {
+        const thumbnail = document.createElement('img');
+        thumbnail.src = url;
+        thumbnail.alt = '';
+        thumbnail.draggable = false;
+        tile.appendChild(thumbnail);
+      }
+      const label = document.createElement('span');
+      label.textContent = url ? name : `${name}（无图片）`;
+      label.title = label.textContent;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', `移除参考图 ${name}`);
+      remove.disabled = !!n.gen.busy;
+      remove.onclick = () => {
+        if (image) {
+          state.links = state.links.filter((link) => !(link.from === image.id && link.to === n.id && link.toKey === 'in'));
+          if (!state.links.some((link) => link.to === n.id)) n.linked = false;
+          rerenderNode(image.id);
+        }
+        if (url && url === n.gen.reference) n.gen.reference = '';
+        rerenderNode(n.id, true);
+        queueSave(); commit();
+      };
+      tile.append(label, remove);
+      container.appendChild(tile);
+    }
+  }
+
+  function loadLongVideoRefs(n, x, y) {
+    pickImageFiles(x, y, (image) => {
+      if (getNode(n.id) === n) addLink(image.id, n.id, 'in');
+    });
+  }
+
   function buildLongVideoPanel(n) {
     const d = initVideoDirector(n);
     const panel = document.createElement('div');
@@ -10595,8 +10647,13 @@
             <select aria-label="视频类型" name="mode"></select>
             <button type="button" data-advanced>高级编辑</button>
           </div>
-          <div class="director-linked-refs"></div>
-          <div class="director-controls">
+          <div class="h3-video-refbar">
+            <strong>共用参考图</strong>
+            <button type="button" data-h3-upload>上传图片</button>
+            <button type="button" data-h3-choose>从画布选图</button>
+          </div>
+          <div class="director-linked-refs h3-video-refs"></div>
+          <div class="director-controls h3-video-continuity">
             <label><input type="checkbox" name="continuity"> 段间衔接</label>
             <label>衔接帧数 <select name="overlap"><option>5</option><option>22</option><option>39</option><option>56</option></select></label>
           </div>
@@ -10623,7 +10680,11 @@
       redraw();
     };
     panel.querySelector('[data-advanced]').onclick = () => openDirectorEditor(n);
-    panel.querySelector('.director-linked-refs').textContent = directorRefSummary(n);
+    panel.querySelector('[data-h3-upload]').onclick = () => loadLongVideoRefs(n, n.x - nodeWidth(n) - 120, n.y);
+    panel.querySelector('[data-h3-choose]').onclick = (ev) => {
+      openCanvasMaterialMenu(ev.currentTarget, n, (image) => addLink(image.id, n.id, 'in'));
+    };
+    paintLongVideoRefs(n, panel.querySelector('.director-linked-refs'));
     const continuity = fields.namedItem('continuity');
     const overlap = fields.namedItem('overlap');
     continuity.checked = !!d.continuity;
@@ -10635,9 +10696,14 @@
     shots.addEventListener('wheel', (ev) => {
       if (shots.scrollHeight > shots.clientHeight) ev.stopPropagation();
     }, { passive: true });
+    const openShot = d.shots.some((shot) => shot.id === n.h3OpenShot) ? n.h3OpenShot : d.shots[0]?.id;
     d.shots.forEach((shot, i) => {
       const group = document.createElement('details');
-      group.open = d.shots.length === 1 || i === d.shots.length - 1;
+      group.setAttribute('name', `h3-shots-${n.id}`);
+      group.open = shot.id === openShot;
+      group.ontoggle = () => {
+        if (group.open) n.h3OpenShot = shot.id;
+      };
       group.innerHTML = `
         <summary>分镜 ${i + 1} · <span></span> 秒</summary>
         <div class="director-controls">
@@ -10667,9 +10733,14 @@
       remove.disabled = d.shots.length === 1;
       remove.onclick = () => { d.shots.splice(i, 1); redraw(); };
       shots.appendChild(group);
+      if (group.open && i > 0) requestAnimationFrame(() => {
+        shots.scrollTop += group.getBoundingClientRect().top - shots.getBoundingClientRect().top;
+      });
     });
     panel.querySelector('[data-add]').onclick = () => {
-      d.shots.push({ ...newDirectorShot(), seconds: 5, continuityFromPrev: true });
+      const shot = { ...newDirectorShot(), seconds: 5, continuityFromPrev: true };
+      d.shots.push(shot);
+      n.h3OpenShot = shot.id;
       redraw();
     };
     panel.querySelector('.director-status').textContent = n.gen.status || '';
@@ -10872,6 +10943,13 @@
           imageFile: [subfolder, filename].filter(Boolean).join('/'),
           fileName: image.filename || filename, type: 'input', subfolder,
         });
+      }
+      const inherited = video && n.gen.reference;
+      if (inherited && String(native.task_type).startsWith('r2v') && !linkedImages.some((image) => image.dataURL === inherited)) {
+        const extension = inherited.match(/^data:image\/(png|webp|jpeg)/i)?.[1] || 'png';
+        const filename = await uploadImageData(inherited, `${n.id}-h3-ref.${extension === 'jpeg' ? 'jpg' : extension}`);
+        if (canceled()) return;
+        linkedRefs.push({ imageFile: filename, fileName: filename, type: 'input' });
       }
       const timeline = JSON.parse(native.timeline_data);
       if (linkedRefs.length) {
@@ -14537,12 +14615,10 @@
     const dst = getNode(toId);
     if (!dst) return;
     const items = [];
-    if (dst.type === 'director') {
+    if (dst.type === 'director' || dst.gen?.videoType === H3_LONG_VIDEO.id) {
       items.push(['加载图片并连线…', () => {
         const p = screenToWorld(clientX, clientY);
-        pickImageFiles(p.x - 60, p.y - 60, (node) => {
-          if (getNode(toId) === dst) addLink(node.id, toId, key);
-        });
+        loadLongVideoRefs(dst, p.x - 60, p.y - 60);
       }]);
     }
     if (dst.type === 'image' || dst.type === 'wf') {
