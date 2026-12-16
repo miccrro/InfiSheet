@@ -5543,9 +5543,3 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .director-track-segment strong, .director-track-segment span { position: absolute; left: 0; right: 0; padding: 2px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #000b; color: #fff; font-size: 10px; }
 .director-track-segment strong { top: 0; }
 .director-track-segment span { bottom: 0; }
-
-.director-advanced-settings { margin-bottom: 10px; }
-.director-advanced-settings fieldset { display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
-.director-advanced-settings label { display: inline-flex; gap: 6px; align-items: center; }
-.director-advanced-settings input[name="cfg"] { width: 70px; }
-.director-advanced-settings input[name="seed"] { width: 145px; }
