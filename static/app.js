@@ -10759,21 +10759,31 @@
     }
   }
 
-  async function uploadH3ShotImages(n, shot, files) {
-    if (!files.length || uploadingH3Refs.has(n) || ['running', 'queued'].includes(n.status)) return;
+  async function uploadH3ShotImages(n, shot, sources) {
+    if (!sources.length || uploadingH3Refs.has(n) || ['running', 'queued'].includes(n.status)) return;
     uploadingH3Refs.add(n);
     const current = () => getNode(n.id) === n && n.director.shots.includes(shot);
     let failure = '';
     rerenderNode(n.id, true);
     try {
       shot.refs ||= [];
-      if (shot.refs.length + files.length > H3_DIRECTOR_MAX_REFS) {
+      if (shot.refs.length + sources.length > H3_DIRECTOR_MAX_REFS) {
         throw new Error(`每个分镜最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图`);
       }
-      for (const file of files) {
-        if (!file.type.startsWith('image/')) throw new Error('请选择图片文件');
+      for (const source of sources) {
+        let image = source;
+        let name = source.name;
+        if (!(source instanceof File)) {
+          const response = await fetch(source.dataURL);
+          if (!response.ok) throw new Error('无法读取画布图片');
+          image = await response.blob();
+          const ext = image.type.split('/')[1]?.split('+')[0] || 'png';
+          name = source.filename || `${source.title || '参考图'}.${ext}`;
+        }
+        if (!image.type.startsWith('image/')) throw new Error('请选择图片文件');
+        if (!current()) return;
         const body = new FormData();
-        body.append('image', file, file.name);
+        body.append('image', image, name);
         const uploaded = await api('/api/upload', { method: 'POST', body });
         if (!current()) return;
         if (!uploaded.ok || !uploaded.image) throw new Error(uploaded.error || '上传失败');
@@ -10781,7 +10791,7 @@
         const index = Array.from({ length: H3_DIRECTOR_MAX_REFS }, (_, i) => i).find((i) => !used.has(i));
         shot.refs.push({
           index, imageFile: [uploaded.subfolder, uploaded.image].filter(Boolean).join('/'),
-          fileName: file.name, type: uploaded.type || 'input', subfolder: uploaded.subfolder || '',
+          fileName: name, type: uploaded.type || 'input', subfolder: uploaded.subfolder || '',
         });
       }
     } catch (err) {
@@ -11109,6 +11119,7 @@
         <strong class="h3-shot-local-bar">本段参考图</strong>
         <div class="h3-video-refbar">
           <button type="button" class="h3-ref-action" data-shot-upload aria-label="上传分镜 ${i + 1} 参考图">${icon('plus')}<span>上传</span></button>
+          <button type="button" class="h3-ref-action" data-shot-choose aria-label="选择分镜 ${i + 1} 参考图">${icon('material')}<span>选择</span></button>
           <div class="h3-video-refs" data-h3-shot-local></div>
           <div class="h3-video-refs" data-h3-shot-common></div>
         </div>`;
@@ -11156,6 +11167,9 @@
         picker.multiple = true;
         picker.onchange = () => uploadH3ShotImages(n, shot, [...picker.files]);
         picker.click();
+      };
+      group.querySelector('[data-shot-choose]').onclick = (ev) => {
+        openCanvasMaterialMenu(ev.currentTarget, n, (image) => uploadH3ShotImages(n, shot, [image]));
       };
       const remove = group.querySelector('[data-delete-shot]');
       remove.disabled = d.shots.length === 1;
