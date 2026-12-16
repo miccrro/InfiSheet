@@ -5534,7 +5534,7 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .node.director .node-body { height: 100%; box-sizing: border-box; }
 .node.director .director-form { height: 100%; overflow: hidden; }
 
-.h3-director-timeline button:not(.director-track-segment):not(.director-run),
+.h3-director-timeline button:not(.director-track-segment):not(.director-run):not(.h3-ref-action):not(.h3-ref-remove),
 .director-output-controls select,
 .director-output-controls input,
 .h3-video-continuity select {
@@ -5546,7 +5546,7 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
   color: var(--text);
   font: inherit;
 }
-.h3-director-timeline button:not(.director-track-segment):not(.director-run):hover,
+.h3-director-timeline button:not(.director-track-segment):not(.director-run):not(.h3-ref-action):not(.h3-ref-remove):hover,
 .director-output-controls select:hover,
 .director-output-controls input:hover,
 .h3-video-continuity select:hover { background: var(--panel-2); border-color: var(--line); }
@@ -5561,3 +5561,53 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .director-prompt-placeholder { height: 180px; }
 .director-prompt-mask .be-box { width: min(1050px, 94vw); height: min(800px, 90vh); }
 .director-prompt-mask textarea { flex: 1; min-width: 0; min-height: 0; resize: none; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; }
+
+.h3-video-refbar { flex-wrap: nowrap; }
+.h3-video-refbar .h3-video-refs { min-width: 0; }
+.h3-video-refs[data-h3-shot-local] { margin-top: 0; }
+.h3-shot-local-bar { display: block; margin-bottom: 5px; }
+.h3-director-timeline button.h3-ref-action {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  flex: 0 0 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+  font-size: 11px;
+}
+.h3-ref-action .oi { width: 15px; height: 15px; }
+.h3-video-ref, .h3-shot-use-ref .h3-video-ref {
+  position: relative;
+  display: block;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+}
+.h3-video-ref img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
+.h3-video-ref span { position: absolute; left: 3px; bottom: 3px; padding: 0 3px; border-radius: 3px; background: #000a; color: white; font-size: 10px; }
+.h3-director-timeline .h3-video-ref button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  padding: 0;
+  background: #000a;
+  color: white;
+  opacity: 0;
+}
+.h3-video-ref:hover button, .h3-video-ref:focus-within button { opacity: 1; }
+.h3-director-timeline .h3-shot-use-ref { position: relative; flex: 0 0 auto; padding: 0; border: 0; }
+.h3-shot-use-ref input { position: absolute; z-index: 1; top: 3px; right: 3px; }
+.h3-director-timeline button.h3-ref-action:hover { background: var(--bg); }
+@media (hover: none) { .h3-video-ref button { opacity: 1; } }

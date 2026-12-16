@@ -10618,7 +10618,7 @@
     return !shot.excludedCommonRefs?.includes(key);
   }
 
-  function h3ReferenceTile(url, name) {
+  function h3ReferenceTile(url, name, index) {
     const tile = document.createElement('div');
     tile.className = 'h3-video-ref';
     if (url) {
@@ -10629,8 +10629,8 @@
       tile.appendChild(thumbnail);
     }
     const label = document.createElement('span');
-    label.textContent = url ? name : `${name}（无图片）`;
-    label.title = label.textContent;
+    label.textContent = String(index + 1);
+    tile.title = url ? name : `${name}（无图片）`;
     tile.appendChild(label);
     return tile;
   }
@@ -10738,7 +10738,7 @@
     heading.textContent = '使用公共图';
     heading.className = 'h3-shot-public-label';
     container.appendChild(heading);
-    for (const { key, url, name } of refs) {
+    for (const [index, { key, url, name }] of refs.entries()) {
       const label = document.createElement('label');
       label.className = 'h3-shot-use-ref';
       const input = document.createElement('input');
@@ -10754,7 +10754,7 @@
         paintDirectorTimeline(n, container.closest('.h3-director-timeline'));
         queueSave(); commit();
       };
-      label.append(input, h3ReferenceTile(url, name));
+      label.append(input, h3ReferenceTile(url, name, index));
       container.appendChild(label);
     }
   }
@@ -10802,10 +10802,11 @@
       container.textContent = '上传图片、从画布选图，或直接连线';
       return;
     }
-    for (const { url, name, image } of refs) {
-      const tile = h3ReferenceTile(url, name);
+    for (const [index, { url, name, image }] of refs.entries()) {
+      const tile = h3ReferenceTile(url, name, index);
       const remove = document.createElement('button');
       remove.type = 'button';
+      remove.className = 'h3-ref-remove';
       remove.textContent = '×';
       remove.setAttribute('aria-label', `移除参考图 ${name}`);
       remove.disabled = ['running', 'queued'].includes(n.status);
@@ -11020,12 +11021,12 @@
               <div class="director-ruler" aria-hidden="true"></div>
               <div class="director-track"></div>
             </section>
+            <strong>公共参考图</strong>
             <div class="h3-video-refbar">
-              <strong>公共参考图</strong>
-              <button type="button" data-h3-upload>上传图片</button>
-              <button type="button" data-h3-choose>从画布选图</button>
+              <button type="button" class="h3-ref-action" data-h3-upload title="上传图片">${icon('plus')}<span>上传</span></button>
+              <button type="button" class="h3-ref-action" data-h3-choose title="从画布选图">${icon('material')}<span>选择</span></button>
+              <div class="director-linked-refs h3-video-refs"></div>
             </div>
-            <div class="director-linked-refs h3-video-refs"></div>
             <div class="director-controls h3-video-continuity">
               <label><input type="checkbox" name="continuity"> 段间衔接</label>
               <label>衔接帧数 <select name="overlap"><option>5</option><option>22</option><option>39</option><option>56</option></select></label>
@@ -11105,11 +11106,11 @@
           <button type="button" data-delete-shot>删除</button>
         </div>
         <textarea rows="6" required aria-label="分镜 ${i + 1} 提示词" placeholder="描述这一段的画面、动作和声音"></textarea>
-        <div class="h3-video-refbar h3-shot-local-bar">
-          <strong>本段参考图</strong>
-          <button type="button" data-shot-upload aria-label="上传分镜 ${i + 1} 参考图">上传图片</button>
+        <strong class="h3-shot-local-bar">本段参考图</strong>
+        <div class="h3-video-refbar">
+          <button type="button" class="h3-ref-action" data-shot-upload aria-label="上传分镜 ${i + 1} 参考图">${icon('plus')}<span>上传</span></button>
+          <div class="h3-video-refs" data-h3-shot-local></div>
         </div>
-        <div class="h3-video-refs" data-h3-shot-local></div>
         <div class="h3-video-refs" data-h3-shot-common></div>`;
       const seconds = group.querySelector('input[type="number"]');
       const time = group.querySelector('.director-shot-heading span');
@@ -11137,9 +11138,10 @@
       paintShotCommonRefs(n, shot, common);
       for (const [index, ref] of (shot.refs || []).entries()) {
         const name = ref.fileName || ref.imageFile?.split('/').pop() || `参考图 ${index + 1}`;
-        const tile = h3ReferenceTile(shotImageURL(ref), name);
+        const tile = h3ReferenceTile(shotImageURL(ref), name, index);
         const clear = document.createElement('button');
         clear.type = 'button';
+        clear.className = 'h3-ref-remove';
         clear.textContent = '×';
         clear.setAttribute('aria-label', `移除分镜 ${i + 1} 参考图 ${name}`);
         clear.onclick = () => { shot.refs.splice(index, 1); redraw(); };
