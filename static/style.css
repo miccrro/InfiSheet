@@ -5462,3 +5462,40 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .bbox-editor [role="status"] { margin-right: auto; }
 .bbox-editor [data-apply] { background: var(--text); color: var(--bg); }
 @media (max-width: 768px) { .bbox-body { grid-template-columns: minmax(0, 1fr); } .bbox-plane { max-height: none; } }
+
+/* H3 导演台 */
+.director-form fieldset {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.director-shots { display: grid; gap: 8px; max-height: 420px; overflow: auto; }
+.director-shot {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.director-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.director-controls button:last-child { margin-left: auto; }
+.director-controls span { overflow-wrap: anywhere; }
+.director-shot input[type="number"] { width: 56px; }
+.director-shot input[type="file"] { display: block; max-width: 100%; }
+.director-shot textarea { width: 100%; resize: vertical; }
+.director-status { margin-top: 8px; overflow-wrap: anywhere; }
+.director-status:empty { display: none; }
+.director-form video { display: block; width: 100%; max-height: 340px; margin-top: 8px; background: #000; }
+.director-form details { margin-top: 8px; }
+.director-form pre { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.director-shot textarea, .director-shot input[type="number"], .director-controls select {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+}
