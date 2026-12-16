@@ -10758,6 +10758,17 @@
     });
   }
 
+  function selectDirectorShot(n, panel, id) {
+    n.h3OpenShot = id;
+    panel.querySelectorAll('[data-director-shot]').forEach((group) => {
+      group.hidden = group.dataset.directorShot !== id;
+    });
+    panel.querySelectorAll('.director-track-segment').forEach((segment) => {
+      segment.setAttribute('aria-pressed', String(segment.dataset.shotId === id));
+    });
+    panel.querySelector('.h3-video-shots').scrollTop = 0;
+  }
+
   function paintDirectorTimeline(n, panel) {
     const timeline = panel.querySelector('.director-timeline');
     const ruler = timeline.querySelector('.director-ruler');
@@ -10800,12 +10811,7 @@
       const preview = document.createElement('span');
       preview.textContent = shot.prompt.trim();
       segment.append(label, preview);
-      segment.onclick = () => {
-        const group = panel.querySelectorAll('.h3-video-shots details')[index];
-        if (!group) return;
-        group.open = true;
-        group.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      };
+      segment.onclick = () => selectDirectorShot(n, panel, shot.id);
       track.appendChild(segment);
       start += frames[index];
     });
@@ -10873,18 +10879,11 @@
     const openShot = d.shots.some((shot) => shot.id === n.h3OpenShot) ? n.h3OpenShot : d.shots[0]?.id;
     n.h3OpenShot = openShot;
     d.shots.forEach((shot, i) => {
-      const group = document.createElement('details');
-      group.setAttribute('name', `h3-shots-${n.id}`);
-      group.open = shot.id === openShot;
-      group.ontoggle = () => {
-        if (!group.open) return;
-        n.h3OpenShot = shot.id;
-        panel.querySelectorAll('.director-track-segment').forEach((segment) => {
-          segment.setAttribute('aria-pressed', String(segment.dataset.shotId === shot.id));
-        });
-      };
+      const group = document.createElement('section');
+      group.dataset.directorShot = shot.id;
+      group.hidden = shot.id !== openShot;
       group.innerHTML = `
-        <summary>分镜 ${i + 1} · <span></span> 秒</summary>
+        <strong class="director-shot-heading">分镜 ${i + 1} · <span></span> 秒</strong>
         <div class="director-controls">
           <label>时长（秒） <input type="number" min="1" max="4166" step="0.1" required></label>
           ${i > 0 ? '<label><input type="checkbox"> 接上段</label>' : ''}
@@ -10898,7 +10897,7 @@
         <div class="h3-video-refs" data-h3-shot-local></div>
         <div class="h3-video-refs" data-h3-shot-common></div>`;
       const seconds = group.querySelector('input[type="number"]');
-      const time = group.querySelector('summary span');
+      const time = group.querySelector('.director-shot-heading span');
       seconds.value = time.textContent = shot.seconds;
       seconds.oninput = () => {
         if (seconds.validity.valid) time.textContent = shot.seconds = seconds.valueAsNumber;
@@ -10943,9 +10942,6 @@
       remove.disabled = d.shots.length === 1;
       remove.onclick = () => { d.shots.splice(i, 1); redraw(); };
       shots.appendChild(group);
-      if (group.open && i > 0) requestAnimationFrame(() => {
-        shots.scrollTop += group.getBoundingClientRect().top - shots.getBoundingClientRect().top;
-      });
     });
     paintDirectorTimeline(n, panel);
     panel.querySelector('[data-add]').onclick = () => {
@@ -10960,8 +10956,8 @@
       ev.preventDefault();
       const invalid = form.querySelector('input:invalid, select:invalid, textarea:invalid');
       if (invalid) {
-        const group = invalid.closest('details');
-        if (group) group.open = true;
+        const group = invalid.closest('[data-director-shot]');
+        if (group && group.hidden) selectDirectorShot(n, panel, group.dataset.directorShot);
         invalid.reportValidity();
         return;
       }
