@@ -5526,3 +5526,6 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .director-output-controls label { white-space: nowrap; }
 .director-output-controls input { width: 65px; min-width: 0; }
 .director-output-controls select { width: auto; }
+
+.node.director .node-body { height: 100%; box-sizing: border-box; }
+.node.director .director-form { height: 100%; overflow: auto; }

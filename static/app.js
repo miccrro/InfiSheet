@@ -842,6 +842,7 @@
       videoOut.title = '输出视频结果';
       card.appendChild(videoOut);
     } else if (n.type === 'director') {
+      card.style.height = `${n.h || DIRECTOR_DEFAULT_HEIGHT}px`;
       body.appendChild(buildDirectorBody(n));
       const directorIn = makeTypedPort(n, 'in', 'image', linkedInputs.has('in'), '连接图片节点，作为所有分镜共用的参考图');
       directorIn.onpointerdown = (ev) => { ev.stopPropagation(); startPortDrag(ev, n.id, 'in'); };
@@ -1094,7 +1095,7 @@
     const thumb0 = el0.querySelector('.thumb');
     const ta0 = n.type === 'text' ? el0.querySelector('.text-body') : null;
     const isText = !!ta0;
-    const h0 = n.h || (thumb0 ? thumb0.clientHeight : (ta0 ? ta0.clientHeight : 0));
+    const h0 = n.h || (n.type === 'director' ? DIRECTOR_DEFAULT_HEIGHT : 0) || (thumb0 ? thumb0.clientHeight : (ta0 ? ta0.clientHeight : 0));
     const minW = n.type === 'image' ? 260 : 200;
     const minH = isText ? 60 : 140;
     const maxH = isText ? 1400 : 900;
@@ -1102,9 +1103,9 @@
     document.body.classList.add('resizing');
     const move = (e) => {
       const p = screenToWorld(e.clientX, e.clientY, rect0);
-      n.w = clamp(Math.round(w0 + (p.x - start.x)), minW, 760);
+      n.w = clamp(Math.round(w0 + (p.x - start.x)), minW, n.type === 'director' ? 1920 : 760);
       if (isText) n.h = clamp(Math.round(h0 + (p.y - start.y)), minH, maxH);
-      else if (thumb0 && h0) n.h = clamp(Math.round(h0 + (p.y - start.y)), minH, maxH);
+      else if ((thumb0 || n.type === 'director') && h0) n.h = clamp(Math.round(h0 + (p.y - start.y)), minH, maxH);
       applyNodeSize(n, el0);
       scheduleLayout();                            // 连线/分组/小地图每帧最多算一次
     };
@@ -1125,6 +1126,7 @@
     if (!el) return;
     if (n.type === 'video' || n.type === 'text') el.style.width = `${nodeWidth(n)}px`;
     else if (n.w) el.style.width = `${n.w}px`;
+    if (n.type === 'director' && n.h) el.querySelector('.node-card').style.height = `${n.h}px`;
     const thumb = el.querySelector('.thumb');
     if (thumb && n.h) thumb.style.height = `${n.h}px`;
     // 文本节点的高度落在提示词框上：设了固定高就自己滚，没设就按内容长
@@ -10470,11 +10472,12 @@
     return { id: uid('shot'), prompt: '', seconds: 10, refs: [] };
   }
 
-  const DIRECTOR_DEFAULT_WIDTH = 650;
+  const DIRECTOR_DEFAULT_WIDTH = 1280;
+  const DIRECTOR_DEFAULT_HEIGHT = 720;
 
   function addDirectorNode(x, y) {
     const n = {
-      id: uid('director'), type: 'director', title: 'H3 导演台', x: Math.round(x), y: Math.round(y), w: DIRECTOR_DEFAULT_WIDTH,
+      id: uid('director'), type: 'director', title: 'H3 导演台', x: Math.round(x), y: Math.round(y), w: DIRECTOR_DEFAULT_WIDTH, h: DIRECTOR_DEFAULT_HEIGHT,
       director: { task: 'r2v', steps: 2, shots: [newDirectorShot()] },
     };
     state.nodes.push(n);
@@ -12722,7 +12725,10 @@
         node.director.reference = node.gen.reference || '';
         delete node.gen;
       }
-      if (node.type === 'director' && (!node.w || [390, 460, 500].includes(node.w))) node.w = DIRECTOR_DEFAULT_WIDTH;
+      if (node.type === 'director') {
+        if (!node.w || [390, 460, 500, 650].includes(node.w)) node.w = DIRECTOR_DEFAULT_WIDTH;
+        node.h ||= DIRECTOR_DEFAULT_HEIGHT;
+      }
       if ((node.type === 'image' || node.type === 'video') && data.mediaDisplayScale !== MEDIA_NODE_SCALE) {
         const factor = MEDIA_NODE_SCALE / (Number(data.mediaDisplayScale) || 1);
         if (node.w > 0) node.w *= factor;
