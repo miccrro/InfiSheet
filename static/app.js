@@ -10639,6 +10639,56 @@
     return 'local:' + (ref.imageFile || ref.fileName || ref.index);
   }
 
+  let closeDirectorPromptEditor = null;
+
+  function expandDirectorPrompt(n, prompt, trigger, index) {
+    closeDirectorPromptEditor?.();
+    const mask = document.createElement('div');
+    mask.className = 'be-mask director-prompt-mask';
+    mask.innerHTML = `
+      <div class="be-box" role="dialog" aria-modal="true" aria-label="分镜 ${index + 1} 提示词">
+        <header class="be-head">
+          <span class="be-title">分镜 ${index + 1} · 提示词</span>
+          <span class="be-count"></span>
+          <button type="button" class="be-x" aria-label="关闭">×</button>
+        </header>
+        <div class="be-body"></div>
+        <footer class="be-foot"><span class="be-tip">Esc 关闭</span><button type="button" class="be-done">完成</button></footer>
+      </div>`;
+    const marker = document.createElement('div');
+    marker.className = 'director-prompt-placeholder';
+    prompt.replaceWith(marker);
+    mask.querySelector('.be-body').appendChild(prompt);
+    document.body.appendChild(mask);
+    const counter = mask.querySelector('.be-count');
+    const updateCount = () => { counter.textContent = `${prompt.value.length} 字`; };
+    updateCount();
+    prompt.addEventListener('input', updateCount);
+    closeDirectorPromptEditor = () => {
+      if (popAnchor === prompt) closePopMenu();
+      prompt.removeEventListener('input', updateCount);
+      const restored = marker.isConnected;
+      if (restored) marker.replaceWith(prompt);
+      mask.remove();
+      closeDirectorPromptEditor = null;
+      if (getNode(n.id) === n) {
+        if (!restored) rerenderNode(n.id, true);
+        queueSave(); commit();
+      }
+      if (trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+    mask.querySelector('.be-x').onclick = closeDirectorPromptEditor;
+    mask.querySelector('.be-done').onclick = closeDirectorPromptEditor;
+    mask.onpointerdown = (ev) => { if (ev.target === mask) closeDirectorPromptEditor(); };
+    mask.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault(); ev.stopPropagation();
+      if (popAnchor === prompt) closePopMenu();
+      else closeDirectorPromptEditor();
+    });
+    prompt.focus();
+  }
+
   function bindH3ImageMentions(n, shot, prompt) {
     const pattern = /@([^@[\]\n]*)$/;
     const update = () => {
@@ -10658,7 +10708,7 @@
           for (let i = 2; mentions[label] && mentions[label] !== key; i++) label = `${base} (${i})`;
           mentions[label] = key;
           prompt.setRangeText(`@[${label}] `, before.length - match[1].length - 1, prompt.selectionEnd, 'end');
-          shot.prompt = prompt.value;
+          prompt.dispatchEvent(new Event('input', { bubbles: true }));
           prompt.focus();
           queueSave(); commit();
         },
@@ -10932,11 +10982,14 @@
       group.dataset.directorShot = shot.id;
       group.hidden = shot.id !== openShot;
       group.innerHTML = `
-        <strong class="director-shot-heading">分镜 ${i + 1} · <span></span> 秒</strong>
+        <div class="director-controls director-shot-header">
+          <strong class="director-shot-heading">分镜 ${i + 1} · <span></span> 秒</strong>
+          <button type="button" data-expand-shot title="放大提示词" aria-label="放大分镜 ${i + 1} 提示词">${icon('expand')}</button>
+        </div>
         <div class="director-controls">
           <label>时长（秒） <input type="number" min="1" max="4166" step="0.1" required></label>
           ${i > 0 ? '<label><input type="checkbox"> 接上段</label>' : ''}
-          <button type="button">删除</button>
+          <button type="button" data-delete-shot>删除</button>
         </div>
         <textarea rows="6" required aria-label="分镜 ${i + 1} 提示词" placeholder="描述这一段的画面、动作和声音"></textarea>
         <div class="h3-video-refbar h3-shot-local-bar">
@@ -10963,6 +11016,8 @@
       prompt.oninput = () => { shot.prompt = prompt.value; queueSave(); };
       prompt.onchange = () => { save(); paintDirectorTimeline(n, panel); };
       bindH3ImageMentions(n, shot, prompt);
+      const expand = group.querySelector('[data-expand-shot]');
+      expand.onclick = () => expandDirectorPrompt(n, prompt, expand, i);
       const local = group.querySelector('[data-h3-shot-local]');
       const common = group.querySelector('[data-h3-shot-common]');
       common.dataset.h3ShotCommon = shot.id;
@@ -10987,7 +11042,7 @@
         picker.onchange = () => uploadH3ShotImages(n, shot, [...picker.files]);
         picker.click();
       };
-      const remove = group.querySelector('.director-controls button');
+      const remove = group.querySelector('[data-delete-shot]');
       remove.disabled = d.shots.length === 1;
       remove.onclick = () => { d.shots.splice(i, 1); redraw(); };
       shots.appendChild(group);
@@ -12717,6 +12772,7 @@
 
   function load(data) {
     if (!data || !Array.isArray(data.nodes)) return false;
+    closeDirectorPromptEditor?.();
     const storyboardPage = document.getElementById('storyboardPage');
     if (!undoStack.applying) storyboardPage?.close();
     else closePopMenu();
