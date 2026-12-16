@@ -10889,6 +10889,102 @@
     });
   }
 
+  function openDirectorAspect(anchor, n, width, height) {
+    if (popAnchor === anchor) { closePopMenu(); return; }
+    closePopMenu();
+    const menu = document.createElement('div');
+    menu.className = 'popmenu gen-opts video-opts';
+    const sizes = ['480p', '720p', '1080p'];
+    let aspect = nearestVideoAspect(width, height) || '9:16';
+    const distance = (size) => {
+      const [w, h] = videoDimensions(aspect, size);
+      return Math.abs(w - width) + Math.abs(h - height);
+    };
+    let resolution = sizes.reduce((best, size) => distance(size) < distance(best) ? size : best);
+    let smart = false;
+    const makeSection = (label, className) => {
+      const section = document.createElement('div');
+      section.className = 'go-sec';
+      const heading = document.createElement('div');
+      heading.className = 'go-title';
+      heading.textContent = label;
+      const items = document.createElement('div');
+      items.className = className;
+      section.append(heading, items);
+      menu.appendChild(section);
+      return items;
+    };
+    const ratioOptions = makeSection('画幅', 'go-ratios');
+    const resolutionOptions = makeSection('分辨率', 'go-seg');
+    const summary = document.createElement('div');
+    summary.className = 'go-foot';
+    menu.appendChild(summary);
+    const paint = () => {
+      for (const button of ratioOptions.children) {
+        const selected = smart ? button.dataset.smart === 'true' : button.dataset.aspect === aspect;
+        button.classList.toggle('on', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      }
+      for (const button of resolutionOptions.children) {
+        const [w, h] = videoDimensions(aspect, button.dataset.resolution);
+        button.querySelector('em').textContent = `${w} × ${h}`;
+        const selected = button.dataset.resolution === resolution && w === width && h === height;
+        button.classList.toggle('on', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      }
+      summary.textContent = `${width} × ${height}`;
+    };
+    const pick = () => {
+      [width, height] = videoDimensions(aspect, resolution);
+      n.director.outputSettings = { ...n.director.outputSettings, width, height };
+      anchor.textContent = `${aspect} · ${width} × ${height} ▾`;
+      paint(); queueSave(); commit();
+    };
+    const auto = document.createElement('button');
+    auto.type = 'button';
+    auto.className = 'go-ratio go-auto';
+    auto.dataset.smart = 'true';
+    auto.innerHTML = '<b>—</b><span>智能尺寸</span>';
+    auto.onclick = async () => {
+      const shot = n.director.shots.find((item) => item.id === n.h3OpenShot);
+      const url = (shot?.refs || []).map(shotImageURL).find(Boolean)
+        || longVideoCommonRefs(n).find((ref) => ref.url && usesCommonRef(shot || {}, ref.key))?.url;
+      if (!url) { flash('请先为当前分镜添加参考图'); return; }
+      try {
+        const image = await loadImageEl(url);
+        if (popAnchor !== anchor || getNode(n.id) !== n) return;
+        aspect = nearestVideoAspect(image.naturalWidth, image.naturalHeight) || aspect;
+        smart = true;
+        pick();
+      } catch { flash('无法读取参考图尺寸'); }
+    };
+    ratioOptions.appendChild(auto);
+    for (const ratio of VIDEO_ASPECTS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'go-ratio';
+      button.dataset.aspect = ratio;
+      const [w, h] = ratioGlyph(ratio, 22, 15);
+      const glyph = document.createElement('i');
+      glyph.style.width = `${w}px`;
+      glyph.style.height = `${h}px`;
+      button.append(glyph, ratio);
+      button.onclick = () => { aspect = ratio; smart = false; pick(); };
+      ratioOptions.appendChild(button);
+    }
+    for (const size of sizes) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.resolution = size;
+      button.innerHTML = `<span>${size}</span><em></em>`;
+      button.onclick = () => { resolution = size; pick(); };
+      resolutionOptions.appendChild(button);
+    }
+    document.body.appendChild(menu);
+    paint(); placePopMenu(menu, anchor);
+    popAnchor = anchor; armPopClose(anchor);
+  }
+
   function buildDirectorTimeline(n) {
     const d = initDirectorTimeline(n);
     const panel = document.createElement('div');
@@ -10916,8 +11012,7 @@
           </div>
           <div class="director-controls director-output-controls director-actions">
             <label>采样 <select aria-label="采样步数" name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
-            <label>宽 <input name="outputWidth" aria-label="输出宽度" type="number" min="32" max="8192" step="32" required></label>
-            <label>高 <input name="outputHeight" aria-label="输出高度" type="number" min="32" max="8192" step="32" required></label>
+            <button type="button" data-director-aspect aria-label="画幅和分辨率"></button>
             <label>帧率 <input name="outputFps" type="number" min="1" max="240" step="0.01" required></label>
             <label>声音 <select name="outputAudio"><option value="generate">生成声音</option><option value="source">使用原声</option><option value="mute">静音</option></select></label>
             <button type="button" data-add>＋ 分镜</button>
@@ -10935,19 +11030,15 @@
     steps.value = d.steps;
     steps.onchange = () => { d.steps = Number(steps.value); save(); };
     const original = d.native ? JSON.parse(d.native.timeline_data) : {};
-    const width = fields.namedItem('outputWidth');
-    const height = fields.namedItem('outputHeight');
+    const aspectButton = panel.querySelector('[data-director-aspect]');
+    const width = () => d.outputSettings?.width ?? original.output?.width ?? original.width ?? 768;
+    const height = () => d.outputSettings?.height ?? original.output?.height ?? original.height ?? 1344;
+    aspectButton.textContent = `${nearestVideoAspect(width(), height())} · ${width()} × ${height()} ▾`;
+    aspectButton.onclick = () => openDirectorAspect(aspectButton, n, width(), height());
     const fps = fields.namedItem('outputFps');
     const audio = fields.namedItem('outputAudio');
-    width.value = d.outputSettings?.width ?? original.output?.width ?? original.width ?? 768;
-    height.value = d.outputSettings?.height ?? original.output?.height ?? original.height ?? 1344;
     fps.value = d.outputSettings?.fps ?? original.frameRate ?? 24;
     audio.value = d.outputSettings?.audio ?? original.output?.audioMode ?? 'generate';
-    width.onchange = height.onchange = () => {
-      if (!width.validity.valid || !height.validity.valid) return;
-      d.outputSettings = { ...d.outputSettings, width: width.valueAsNumber, height: height.valueAsNumber };
-      save();
-    };
     fps.onchange = () => {
       if (!fps.validity.valid) return;
       d.outputSettings = { ...d.outputSettings, fps: fps.valueAsNumber };
