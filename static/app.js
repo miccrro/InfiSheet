@@ -10565,6 +10565,7 @@
         prompt: shot.prompt.trim(), continuityFromPrev: index > 0 && shot.continuityFromPrev !== false };
       delete segment.seconds;
       delete segment.excludedCommonRefs;
+      delete segment.imageMentions;
       start += frameCount;
       return segment;
     });
@@ -10621,6 +10622,43 @@
     label.title = label.textContent;
     tile.appendChild(label);
     return tile;
+  }
+
+  function shotRefKey(ref) {
+    return 'local:' + (ref.imageFile || ref.fileName || ref.index);
+  }
+
+  function bindH3ImageMentions(n, shot, prompt) {
+    const pattern = /@([^@[\]\n]*)$/;
+    const update = () => {
+      const before = prompt.value.slice(0, prompt.selectionStart);
+      const match = before.match(pattern);
+      if (!match) return;
+      const query = match[1].toLowerCase();
+      const refs = (shot.refs || []).map((ref) => ({
+        key: shotRefKey(ref), name: ref.fileName || ref.imageFile?.split('/').pop() || '本段图片',
+      })).concat(longVideoCommonRefs(n).filter((ref) => ref.url && usesCommonRef(shot, ref.key)));
+      const items = refs.filter((ref) => ref.name.toLowerCase().includes(query)).map(({ key, name }) => [
+        name,
+        () => {
+          const mentions = shot.imageMentions = Object.assign(Object.create(null), shot.imageMentions);
+          const base = name.replace(/[[\]\r\n]/g, '').trim() || '图片';
+          let label = base;
+          for (let i = 2; mentions[label] && mentions[label] !== key; i++) label = `${base} (${i})`;
+          mentions[label] = key;
+          prompt.setRangeText(`@[${label}] `, before.length - match[1].length - 1, prompt.selectionEnd, 'end');
+          shot.prompt = prompt.value;
+          prompt.focus();
+          queueSave(); commit();
+        },
+      ]);
+      if (popAnchor === prompt) closePopMenu();
+      openPopMenu(prompt, items.length ? items : [['没有匹配的参考图', null, '', '', undefined, true]], '引用参考图');
+    };
+    prompt.addEventListener('input', () => {
+      if (/@[^@[\]\n]*$/.test(prompt.value.slice(0, prompt.selectionStart))) update();
+      else if (popAnchor === prompt) closePopMenu();
+    });
   }
 
   function shotImageURL(ref) {
@@ -10832,6 +10870,7 @@
       prompt.value = shot.prompt;
       prompt.oninput = () => { shot.prompt = prompt.value; queueSave(); };
       prompt.onchange = save;
+      bindH3ImageMentions(n, shot, prompt);
       const local = group.querySelector('[data-h3-shot-local]');
       const common = group.querySelector('[data-h3-shot-common]');
       common.dataset.h3ShotCommon = shot.id;
@@ -10947,6 +10986,7 @@
               n.director.shots = timeline.segments.map((segment) => ({
                 ...segment, id: segment.id || uid('shot'), prompt: segment.prompt || '',
                 excludedCommonRefs: previous.get(segment.id)?.excludedCommonRefs,
+                imageMentions: previous.get(segment.id)?.imageMentions,
                 seconds: segment.durationSec || Number(((segment.frameCount || segment.length) / timeline.frameRate).toFixed(1)) || 5,
               }));
             }
@@ -11089,8 +11129,13 @@
       const shotsById = new Map(director.shots.map((shot) => [shot.id, shot]));
       const globalRefs = timeline.global?.commonEnabled ? timeline.global.refs || [] : [];
       for (const [i, segment] of (timeline.segments || []).entries()) {
-        if (!useReferences) break;
         const shot = shotsById.get(segment.id);
+        if (!useReferences) {
+          if (video && Object.keys(shot?.imageMentions || {}).some((label) => segment.prompt.includes(`@[${label}]`))) {
+            throw new Error(`分镜 ${i + 1} 的提示词引用了未勾选或已移除的参考图`);
+          }
+          continue;
+        }
         const segmentTask = String(segment.taskType || taskKey).split(' ')[0];
         if (video && !['r2v', 't2v', 'mixed'].includes(segmentTask)) continue;
         const refs = (segment.refs || []).filter((ref) => ref.imageFile || ref.imageB64);
@@ -11101,6 +11146,16 @@
           throw new Error(`分镜 ${i + 1} 最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图，包括公共参考图`);
         }
         segment.refs = [...refs, ...selected.map(([, ref], index) => ({ ...ref, index: free[index] }))];
+        if (video && shot?.imageMentions) {
+          const slots = new Map(refs.map((ref) => [shotRefKey(ref), Number(ref.index)]));
+          selected.forEach(([key], index) => slots.set(key, free[index]));
+          segment.prompt = segment.prompt.replace(/@\[([^\]\n]+)\]/g, (token, label) => {
+            const key = shot.imageMentions[label];
+            if (typeof key !== 'string') return token;
+            if (!slots.has(key)) throw new Error(`分镜 ${i + 1} 引用的「${label}」已移除或未勾选`);
+            return `<Picture ${slots.get(key) + 1}>`;
+          });
+        }
         if (video) {
           const hasRefs = segment.refs.length || globalRefs.length || segment.refVideos?.length || segment.refAudios?.length
             || (timeline.global?.commonEnabled && (timeline.global.refVideos?.length || timeline.global.refAudios?.length));
