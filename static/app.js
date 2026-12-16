@@ -10474,9 +10474,11 @@
     return { id: uid('shot'), prompt: '', seconds: 10, refs: [] };
   }
 
+  const DIRECTOR_DEFAULT_WIDTH = 650;
+
   function addDirectorNode(x, y) {
     const n = {
-      id: uid('director'), type: 'director', title: 'H3 导演台', x: Math.round(x), y: Math.round(y), w: 500,
+      id: uid('director'), type: 'director', title: 'H3 导演台', x: Math.round(x), y: Math.round(y), w: DIRECTOR_DEFAULT_WIDTH,
       director: { task: 'r2v', steps: 2, shots: [newDirectorShot()] },
     };
     state.nodes.push(n);
@@ -10889,7 +10891,7 @@
           ${i > 0 ? '<label><input type="checkbox"> 接上段</label>' : ''}
           <button type="button">删除</button>
         </div>
-        <textarea rows="3" required aria-label="分镜 ${i + 1} 提示词" placeholder="描述这一段的画面、动作和声音"></textarea>
+        <textarea rows="6" required aria-label="分镜 ${i + 1} 提示词" placeholder="描述这一段的画面、动作和声音"></textarea>
         <div class="h3-video-refbar h3-shot-local-bar">
           <strong>本段参考图</strong>
           <button type="button" data-shot-upload aria-label="上传分镜 ${i + 1} 参考图">上传图片</button>
@@ -12793,7 +12795,7 @@
       if (node.type === 'video' && node.gen?.videoType === 'h3_long') {
         node.type = 'director';
         node.title = node.title === '视频' ? 'H3 导演台' : node.title;
-        node.w = Math.max(460, node.w || 0);
+        node.w = Math.max(DIRECTOR_DEFAULT_WIDTH, node.w || 0);
         node.director = node.director || {
           steps: 2, continuity: true, overlap: 22,
           shots: [{ ...newDirectorShot(), prompt: node.gen.prompt || '', seconds: node.gen.duration || 5 }],
@@ -12801,6 +12803,7 @@
         node.director.reference = node.gen.reference || '';
         delete node.gen;
       }
+      if (node.type === 'director' && (!node.w || [390, 460, 500].includes(node.w))) node.w = DIRECTOR_DEFAULT_WIDTH;
       if ((node.type === 'image' || node.type === 'video') && data.mediaDisplayScale !== MEDIA_NODE_SCALE) {
         const factor = MEDIA_NODE_SCALE / (Number(data.mediaDisplayScale) || 1);
         if (node.w > 0) node.w *= factor;
@@ -13627,7 +13630,7 @@
     const groups = [
       ['新建节点', [
         ['text', '文本', () => addTextNode(p.x - 140, p.y - 60)],
-        ['video', 'H3 导演台', () => addDirectorNode(p.x - 195, p.y - 60)],
+        ['video', 'H3 导演台', () => addDirectorNode(p.x - DIRECTOR_DEFAULT_WIDTH / 2, p.y - 60)],
         ['image', '空白节点', () => addBlankNode(p.x - 320, p.y - 60)],
         // 加载已有图片与新建空白生成节点分开。
         ['upload', '加载图片…', () => pickImageFiles(p.x - 125, p.y - 60)],
