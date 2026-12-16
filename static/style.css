@@ -5488,7 +5488,7 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
   position: fixed;
   inset: 5vh auto auto 50%;
   transform: translateX(-50%);
-  width: min(1050px, 95vw);
+  width: min(1240px, 95vw);
   max-height: 90vh;
   margin: 0;
   padding: 10px;
@@ -5499,7 +5499,7 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-.director-editor > header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
+.director-editor > header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 0 8px; background: var(--panel); }
 .director-editor > header [role="status"] { flex: 1; }
 
 .director-editor-refs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
@@ -5543,3 +5543,9 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .director-track-segment strong, .director-track-segment span { position: absolute; left: 0; right: 0; padding: 2px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #000b; color: #fff; font-size: 10px; }
 .director-track-segment strong { top: 0; }
 .director-track-segment span { bottom: 0; }
+
+.director-advanced-settings { margin-bottom: 10px; }
+.director-advanced-settings fieldset { display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.director-advanced-settings label { display: inline-flex; gap: 6px; align-items: center; }
+.director-advanced-settings input[name="cfg"] { width: 70px; }
+.director-advanced-settings input[name="seed"] { width: 145px; }

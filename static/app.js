@@ -10979,6 +10979,15 @@
         <button type="button" data-run class="primary" disabled>生成视频</button>
         <button type="button" data-close aria-label="关闭导演台">关闭</button>
       </header>
+      <form class="director-advanced-settings" aria-label="生成设置">
+        <fieldset disabled>
+          <legend>生成设置</legend>
+          <label>采样步数 <select name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
+          <label>提示词引导（CFG） <input name="cfg" type="number" min="0" max="30" step="0.01" required></label>
+          <label>种子 <input name="seed" type="number" min="0" max="9007199254740991" step="1" required></label>
+          <label><input name="clearVram" type="checkbox"> 段间释放显存</label>
+        </fieldset>
+      </form>
       <div class="director-editor-content"></div>`;
     document.body.appendChild(dialog);
     dialog.show();
@@ -10994,6 +11003,8 @@
     };
     const status = dialog.querySelector('[role=status]');
     const run = dialog.querySelector('[data-run]');
+    const settings = dialog.querySelector('.director-advanced-settings');
+    settings.onsubmit = (ev) => { ev.preventDefault(); run.click(); };
     try {
       const [{ MiniMaxH3DirectorEditor }, graph] = await Promise.all([
         import('/api/h3-director/minimax_timeline.js'),
@@ -11001,6 +11012,19 @@
       ]);
       if (!dialog.open || getNode(n.id) !== n) return;
       const directorInputs = directorInputsForTimeline(n, graph, n.director);
+      const { steps, cfg, seed, clearVram } = settings.elements;
+      steps.value = n.director.steps;
+      cfg.value = n.director.cfg ?? directorInputs.cfg;
+      seed.value = n.director.seed ?? directorInputs.seed;
+      clearVram.checked = n.director.clearVram ?? directorInputs.clear_vram_between_segments;
+      settings.onchange = () => {
+        if (!settings.checkValidity()) return;
+        Object.assign(n.director, {
+          steps: Number(steps.value), cfg: cfg.valueAsNumber, seed: seed.valueAsNumber,
+          clearVram: clearVram.checked,
+        });
+        queueSave(); commit();
+      };
       const widgets = ['timeline_data', 'task_type', 'global_prompt', 'total_frames', 'frame_rate', 'width', 'height', 'ref_max_size']
         .map((name) => ({ name, value: directorInputs[name] }));
       for (const widget of widgets) {
@@ -11029,7 +11053,11 @@
       };
       const container = dialog.querySelector('.director-editor-content');
       editor = new MiniMaxH3DirectorEditor(host, container, {});
-      run.onclick = () => { editor.flushTimelineSync(); runDirector(n); };
+      run.onclick = () => {
+        if (!settings.reportValidity()) return;
+        editor.flushTimelineSync();
+        runDirector(n);
+      };
       dialog._directorNode = n;
       dialog._directorEditor = editor;
       const linkedImages = directorLinkedImages(n).filter((image) => image.dataURL);
@@ -11056,6 +11084,7 @@
     if (dialog?._directorNode !== n) return;
     const busy = n.status === 'running' || n.status === 'queued';
     dialog.querySelector('[data-run]').disabled = busy;
+    dialog.querySelector('.director-advanced-settings fieldset').disabled = busy;
     dialog.querySelector('[role=status]').textContent = n.statusText || '';
     if (n.status === 'error') dialog._directorEditor.setRunError(n.statusText);
     else if (typeof progress === 'number' || n.status === 'done') {
@@ -11172,6 +11201,10 @@
       Object.assign(graph['50'].inputs, native, {
         timeline_data: JSON.stringify(timeline),
         cache_name: `infisheet-${state.projectId || state.bootAt}-${n.id}`,
+        cfg: director.cfg ?? native.cfg ?? graph['50'].inputs.cfg,
+        seed: director.seed ?? native.seed ?? graph['50'].inputs.seed,
+        clear_vram_between_segments: director.clearVram ?? native.clear_vram_between_segments
+          ?? graph['50'].inputs.clear_vram_between_segments,
       });
       graph['114'].inputs.value = director.steps;
       delete graph['30'];
