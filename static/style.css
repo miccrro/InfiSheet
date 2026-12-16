@@ -5481,7 +5481,7 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
   font: inherit;
 }
 
-.node.director .port.in { top: calc(50% - 10px); }
+.node.director .port.in, .node.director .port.out { top: calc(50% - 10px); }
 .director-linked-refs { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
 
 .h3-director-timeline fieldset { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }

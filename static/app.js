@@ -847,6 +847,10 @@
       const directorIn = makeTypedPort(n, 'in', 'image', linkedInputs.has('in'), '连接图片节点，作为所有分镜共用的参考图');
       directorIn.onpointerdown = (ev) => { ev.stopPropagation(); startPortDrag(ev, n.id, 'in'); };
       card.appendChild(directorIn);
+      const directorOut = outPortOf(n.id);
+      directorOut.dataset.kind = 'media';
+      directorOut.title = '输出成片：拖到空白处可新建视频输出节点';
+      card.appendChild(directorOut);
     } else if (n.type === 'wf') {
       body.appendChild(n.generationMode === 'audio' ? buildOutBody(n) : buildWfBody(n, linkedInputs));
       const wfIn = makeTypedPort(n, 'in', 'any', linkedInputs.size > 0, '拖动可反向接线；点一下打开设置');
@@ -10108,7 +10112,7 @@
 
   function startLink(ev, fromId) {
     const src = getNode(fromId);
-    const kindWanted = src.type === 'text' ? 'text' : src.type === 'wf' || src.type === 'video' ? 'media' : 'image';
+    const kindWanted = src.type === 'text' ? 'text' : src.type === 'wf' || src.type === 'video' || src.type === 'director' ? 'media' : 'image';
     const rect0 = stage.getBoundingClientRect();
     drag = { mode: 'link', from: fromId, kind: kindWanted };
     stage.classList.add('linking');
@@ -10369,6 +10373,10 @@
     if (from === to) { flash('不能把节点连到自己'); return false; }   // 自己连自己会让提交图出现无用连线
     const a = (portCache.get(`${from}:out`) || {}).dataset;
     const dst = getNode(to);
+    if (getNode(from)?.type === 'director' && dst?.type !== 'video') {
+      flash('H3 导演台的成片输出请接视频节点');
+      return false;
+    }
     if (dst?.type === 'director' && getNode(from)?.type !== 'image') {
       flash('导演台参考图入口只接图片节点');
       return false;
@@ -10398,7 +10406,7 @@
     state.links.push({ id: uid('l'), from, to, toKey: key });
     const src = getNode(from);
     if (dst && dst.type === 'video') dst.linked = true;
-    if (src && src.type === 'wf' && dst && (dst.type === 'out' || dst.type === 'video')) {
+    if (src && (src.type === 'wf' || src.type === 'director') && dst && (dst.type === 'out' || dst.type === 'video')) {
       dst.artifacts = artifactsForNode(dst, src.artifacts || []);
       dst.statusText = src.statusText || '';
       dst.linked = true;
@@ -11142,6 +11150,7 @@
         n.statusText = message || '视频已生成';
         if (videos.length) {
           n.artifacts = videos;
+          syncOutputs(n);
           n.director.report = texts.filter((item) => String(item.node) === '52').map((item) => item.text).join('\n');
         }
         rerenderNode(n.id, true); queueSave(); commit();
@@ -14764,6 +14773,16 @@
   function openLinkMenu(fromId, clientX, clientY) {
     const src = getNode(fromId);
     if (!src) return;
+    if (src.type === 'director') {
+      openPopMenu({ x: clientX, y: clientY }, [
+        ['视频输出', () => {
+          const p = screenToWorld(clientX, clientY);
+          const node = addVideoNode(Math.round(p.x), Math.round(p.y), { title: '视频输出', plain: true }, true);
+          if (addLink(fromId, node.id, 'in')) selectOnly(node.id);
+        }],
+      ], '接一个节点');
+      return;
+    }
     const items = [];
     items.push(['文本节点', () => createLinkedNode(fromId, 'text', clientX, clientY)]);
     items.push(['空白节点', () => createLinkedNode(fromId, 'image', clientX, clientY)]);
