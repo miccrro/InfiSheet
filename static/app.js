@@ -539,7 +539,7 @@
     else if (n.w) el.style.width = `${n.w}px`;
 
     // 图片节点不再支持拖拽缩放：尺寸固定，避免缩放手柄和连线/面板抢事件
-    if (n.type !== 'image' && n.type !== 'video') {
+    if (n.type !== 'image' && n.type !== 'video' && n.type !== 'director') {
       const handle = document.createElement('div');
       handle.className = 'node-resize';
       // 不写 title：那是原生 tooltip，鼠标一靠近右下角就弹一条黑框盖在画布上。
@@ -842,7 +842,8 @@
       videoOut.title = '输出视频结果';
       card.appendChild(videoOut);
     } else if (n.type === 'director') {
-      card.style.height = `${n.h || DIRECTOR_DEFAULT_HEIGHT}px`;
+      el.style.width = `${DIRECTOR_DEFAULT_WIDTH}px`;
+      card.style.height = `${DIRECTOR_DEFAULT_HEIGHT}px`;
       body.appendChild(buildDirectorBody(n));
       const directorIn = makeTypedPort(n, 'in', 'image', linkedInputs.has('in'), '连接图片节点，作为所有分镜共用的参考图');
       directorIn.onpointerdown = (ev) => { ev.stopPropagation(); startPortDrag(ev, n.id, 'in'); };
@@ -1099,7 +1100,7 @@
     const thumb0 = el0.querySelector('.thumb');
     const ta0 = n.type === 'text' ? el0.querySelector('.text-body') : null;
     const isText = !!ta0;
-    const h0 = n.h || (n.type === 'director' ? DIRECTOR_DEFAULT_HEIGHT : 0) || (thumb0 ? thumb0.clientHeight : (ta0 ? ta0.clientHeight : 0));
+    const h0 = n.h || (thumb0 ? thumb0.clientHeight : (ta0 ? ta0.clientHeight : 0));
     const minW = n.type === 'image' ? 260 : 200;
     const minH = isText ? 60 : 140;
     const maxH = isText ? 1400 : 900;
@@ -1107,9 +1108,9 @@
     document.body.classList.add('resizing');
     const move = (e) => {
       const p = screenToWorld(e.clientX, e.clientY, rect0);
-      n.w = clamp(Math.round(w0 + (p.x - start.x)), minW, n.type === 'director' ? 1920 : 760);
+      n.w = clamp(Math.round(w0 + (p.x - start.x)), minW, 760);
       if (isText) n.h = clamp(Math.round(h0 + (p.y - start.y)), minH, maxH);
-      else if ((thumb0 || n.type === 'director') && h0) n.h = clamp(Math.round(h0 + (p.y - start.y)), minH, maxH);
+      else if (thumb0 && h0) n.h = clamp(Math.round(h0 + (p.y - start.y)), minH, maxH);
       applyNodeSize(n, el0);
       scheduleLayout();                            // 连线/分组/小地图每帧最多算一次
     };
@@ -1130,7 +1131,6 @@
     if (!el) return;
     if (n.type === 'video' || n.type === 'text') el.style.width = `${nodeWidth(n)}px`;
     else if (n.w) el.style.width = `${n.w}px`;
-    if (n.type === 'director' && n.h) el.querySelector('.node-card').style.height = `${n.h}px`;
     const thumb = el.querySelector('.thumb');
     if (thumb && n.h) thumb.style.height = `${n.h}px`;
     // 文本节点的高度落在提示词框上：设了固定高就自己滚，没设就按内容长
@@ -10869,9 +10869,9 @@
             <label>衔接帧数 <select name="overlap"><option>5</option><option>22</option><option>39</option><option>56</option></select></label>
           </div>
           <div class="h3-video-shots"></div>
-          <div class="director-controls">
+          <div class="director-controls director-actions">
             <button type="button" data-add>＋ 分镜</button>
-            <button type="submit" class="primary">生成长视频</button>
+            <button type="submit" class="director-run" title="生成长视频" aria-label="生成长视频">${icon('arrowUp')}</button>
           </div>
         </fieldset>
         <div class="director-status" role="status"></div>
@@ -12735,8 +12735,8 @@
         delete node.gen;
       }
       if (node.type === 'director') {
-        if (!node.w || [390, 460, 500, 650].includes(node.w)) node.w = DIRECTOR_DEFAULT_WIDTH;
-        node.h ||= DIRECTOR_DEFAULT_HEIGHT;
+        node.w = DIRECTOR_DEFAULT_WIDTH;
+        node.h = DIRECTOR_DEFAULT_HEIGHT;
       }
       if ((node.type === 'image' || node.type === 'video') && data.mediaDisplayScale !== MEDIA_NODE_SCALE) {
         const factor = MEDIA_NODE_SCALE / (Number(data.mediaDisplayScale) || 1);

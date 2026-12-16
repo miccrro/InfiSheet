@@ -5529,3 +5529,25 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 
 .node.director .node-body { height: 100%; box-sizing: border-box; }
 .node.director .director-form { height: 100%; overflow: auto; }
+
+.h3-director-timeline button:not(.director-track-segment):not(.director-run),
+.director-output-controls select,
+.director-output-controls input,
+.h3-video-continuity select {
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+.h3-director-timeline button:not(.director-track-segment):not(.director-run):hover,
+.director-output-controls select:hover,
+.director-output-controls input:hover,
+.h3-video-continuity select:hover { background: var(--panel-2); border-color: var(--line); }
+.director-actions { min-height: 40px; border-top: 1px solid var(--line); padding-top: 8px; }
+.h3-director-timeline button.director-run { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: #2865ce; color: white; }
+.h3-director-timeline button.director-run:hover { background: #3476e8; }
+.h3-director-timeline button.director-run:disabled { opacity: .55; }
+.director-run .oi { width: 16px; height: 16px; }
