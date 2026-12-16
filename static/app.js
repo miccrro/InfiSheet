@@ -10847,13 +10847,6 @@
     panel.innerHTML = `
       <form>
         <fieldset>
-          <div class="director-controls director-output-controls">
-            <label>采样 <select aria-label="采样步数" name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
-            <label>宽 <input name="outputWidth" aria-label="输出宽度" type="number" min="32" max="8192" step="32" required></label>
-            <label>高 <input name="outputHeight" aria-label="输出高度" type="number" min="32" max="8192" step="32" required></label>
-            <label>帧率 <input name="outputFps" type="number" min="1" max="240" step="0.01" required></label>
-            <label>声音 <select name="outputAudio"><option value="generate">生成声音</option><option value="source">使用原声</option><option value="mute">静音</option></select></label>
-          </div>
           <section class="director-timeline" aria-label="分镜时间线">
             <div class="director-ruler" aria-hidden="true"></div>
             <div class="director-track"></div>
@@ -10869,7 +10862,12 @@
             <label>衔接帧数 <select name="overlap"><option>5</option><option>22</option><option>39</option><option>56</option></select></label>
           </div>
           <div class="h3-video-shots"></div>
-          <div class="director-controls director-actions">
+          <div class="director-controls director-output-controls director-actions">
+            <label>采样 <select aria-label="采样步数" name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
+            <label>宽 <input name="outputWidth" aria-label="输出宽度" type="number" min="32" max="8192" step="32" required></label>
+            <label>高 <input name="outputHeight" aria-label="输出高度" type="number" min="32" max="8192" step="32" required></label>
+            <label>帧率 <input name="outputFps" type="number" min="1" max="240" step="0.01" required></label>
+            <label>声音 <select name="outputAudio"><option value="generate">生成声音</option><option value="source">使用原声</option><option value="mute">静音</option></select></label>
             <button type="button" data-add>＋ 分镜</button>
             <button type="submit" class="director-run" title="生成长视频" aria-label="生成长视频">${icon('arrowUp')}</button>
           </div>
