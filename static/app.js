@@ -10841,6 +10841,22 @@
     panel.querySelector('.h3-video-shots').scrollTop = 0;
   }
 
+  function deleteDirectorShot(n, id, focusTimeline = false) {
+    const shots = n.director.shots;
+    const index = shots.findIndex((shot) => shot.id === id);
+    if (index < 0 || ['running', 'queued'].includes(n.status) || uploadingH3Refs.has(n)) return;
+    if (shots.length === 1) { flash('至少保留一个分镜'); return; }
+    shots.splice(index, 1);
+    n.h3OpenShot = shots[Math.min(index, shots.length - 1)].id;
+    closePopMenu();
+    rerenderNode(n.id, true);
+    if (focusTimeline) {
+      nodesEl.querySelector(`[data-id="${CSS.escape(n.id)}"] .director-track-segment[aria-pressed="true"]`)
+        ?.focus({ preventScroll: true });
+    }
+    queueSave(); commit();
+  }
+
   function paintDirectorTimeline(n, panel) {
     const timeline = panel.querySelector('.director-timeline');
     const ruler = timeline.querySelector('.director-ruler');
@@ -10884,6 +10900,12 @@
       preview.textContent = shot.prompt.trim();
       segment.append(label, preview);
       segment.onclick = () => selectDirectorShot(n, panel, shot.id);
+      segment.onkeydown = (ev) => {
+        if (ev.key !== 'Delete' && ev.key !== 'Backspace') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!ev.repeat) deleteDirectorShot(n, shot.id, true);
+      };
       track.appendChild(segment);
       start += frames[index];
     });
@@ -11135,7 +11157,7 @@
       };
       const remove = group.querySelector('[data-delete-shot]');
       remove.disabled = d.shots.length === 1;
-      remove.onclick = () => { d.shots.splice(i, 1); redraw(); };
+      remove.onclick = () => deleteDirectorShot(n, shot.id);
       shots.appendChild(group);
     });
     paintDirectorTimeline(n, panel);
