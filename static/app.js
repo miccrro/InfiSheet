@@ -10351,6 +10351,7 @@
           const shot = n.director.shots.find((item) => item.id === container.dataset.h3ShotCommon);
           if (shot) paintShotCommonRefs(n, shot, container);
         });
+        paintDirectorTimeline(n, refs.closest('.h3-director-timeline'));
       }
     }
     const port = portCache.get(`${id}:in`);
@@ -10678,6 +10679,7 @@
         if (input.checked) excluded.delete(key);
         else excluded.add(key);
         shot.excludedCommonRefs = [...excluded];
+        paintDirectorTimeline(n, container.closest('.h3-director-timeline'));
         queueSave(); commit();
       };
       label.append(input, h3ReferenceTile(url, name));
@@ -10756,6 +10758,59 @@
     });
   }
 
+  function paintDirectorTimeline(n, panel) {
+    const timeline = panel.querySelector('.director-timeline');
+    const ruler = timeline.querySelector('.director-ruler');
+    const track = timeline.querySelector('.director-track');
+    const shots = n.director.shots;
+    const fps = n.director.native?.frame_rate || 24;
+    const frames = shots.map((shot) => Math.max(5, Math.ceil((Math.round(shot.seconds * fps) - 5) / 17) * 17 + 5));
+    const total = frames.reduce((sum, count) => sum + count, 0);
+    const format = (count) => `${Number((count / fps).toFixed(2))} 秒`;
+    ruler.replaceChildren();
+    track.replaceChildren();
+    for (let i = 0; i <= 5; i++) {
+      const tick = document.createElement('span');
+      tick.textContent = format(total * i / 5);
+      ruler.appendChild(tick);
+    }
+    const common = longVideoCommonRefs(n);
+    let start = 0;
+    shots.forEach((shot, index) => {
+      const segment = document.createElement('button');
+      segment.type = 'button';
+      segment.className = 'director-track-segment';
+      segment.style.flexGrow = frames[index];
+      segment.dataset.shotId = shot.id;
+      const title = `分镜 ${index + 1} · ${format(start)} – ${format(start + frames[index])}`;
+      segment.title = title;
+      segment.setAttribute('aria-label', title);
+      segment.setAttribute('aria-pressed', String(shot.id === n.h3OpenShot));
+      const source = (shot.refs || []).map(shotImageURL).find(Boolean)
+        || common.find((ref) => ref.url && usesCommonRef(shot, ref.key))?.url;
+      if (source) {
+        const thumb = document.createElement('img');
+        thumb.src = source;
+        thumb.alt = '';
+        thumb.draggable = false;
+        segment.appendChild(thumb);
+      }
+      const label = document.createElement('strong');
+      label.textContent = `分镜 ${index + 1}`;
+      const preview = document.createElement('span');
+      preview.textContent = shot.prompt.trim();
+      segment.append(label, preview);
+      segment.onclick = () => {
+        const group = panel.querySelectorAll('.h3-video-shots details')[index];
+        if (!group) return;
+        group.open = true;
+        group.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      };
+      track.appendChild(segment);
+      start += frames[index];
+    });
+  }
+
   function buildDirectorTimeline(n) {
     const d = initDirectorTimeline(n);
     const panel = document.createElement('div');
@@ -10768,6 +10823,10 @@
             <label>采样 <select aria-label="采样步数" name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
             <button type="button" data-advanced>高级编辑</button>
           </div>
+          <section class="director-timeline" aria-label="分镜时间线">
+            <div class="director-ruler" aria-hidden="true"></div>
+            <div class="director-track"></div>
+          </section>
           <div class="h3-video-refbar">
             <strong>公共参考图</strong>
             <button type="button" data-h3-upload>上传图片</button>
@@ -10812,12 +10871,17 @@
       if (shots.scrollHeight > shots.clientHeight) ev.stopPropagation();
     }, { passive: true });
     const openShot = d.shots.some((shot) => shot.id === n.h3OpenShot) ? n.h3OpenShot : d.shots[0]?.id;
+    n.h3OpenShot = openShot;
     d.shots.forEach((shot, i) => {
       const group = document.createElement('details');
       group.setAttribute('name', `h3-shots-${n.id}`);
       group.open = shot.id === openShot;
       group.ontoggle = () => {
-        if (group.open) n.h3OpenShot = shot.id;
+        if (!group.open) return;
+        n.h3OpenShot = shot.id;
+        panel.querySelectorAll('.director-track-segment').forEach((segment) => {
+          segment.setAttribute('aria-pressed', String(segment.dataset.shotId === shot.id));
+        });
       };
       group.innerHTML = `
         <summary>分镜 ${i + 1} · <span></span> 秒</summary>
@@ -10839,7 +10903,7 @@
       seconds.oninput = () => {
         if (seconds.validity.valid) time.textContent = shot.seconds = seconds.valueAsNumber;
       };
-      seconds.onchange = save;
+      seconds.onchange = () => { save(); paintDirectorTimeline(n, panel); };
       const link = group.querySelector('input[type="checkbox"]');
       if (link) {
         link.checked = shot.continuityFromPrev !== false;
@@ -10849,7 +10913,7 @@
       const prompt = group.querySelector('textarea');
       prompt.value = shot.prompt;
       prompt.oninput = () => { shot.prompt = prompt.value; queueSave(); };
-      prompt.onchange = save;
+      prompt.onchange = () => { save(); paintDirectorTimeline(n, panel); };
       bindH3ImageMentions(n, shot, prompt);
       const local = group.querySelector('[data-h3-shot-local]');
       const common = group.querySelector('[data-h3-shot-common]');
@@ -10883,6 +10947,7 @@
         shots.scrollTop += group.getBoundingClientRect().top - shots.getBoundingClientRect().top;
       });
     });
+    paintDirectorTimeline(n, panel);
     panel.querySelector('[data-add]').onclick = () => {
       const shot = { ...newDirectorShot(), seconds: 5, continuityFromPrev: true };
       d.shots.push(shot);
@@ -14750,10 +14815,8 @@
     if (!dst) return;
     const items = [];
     if (dst.type === 'director') {
-      items.push(['加载图片并连线…', () => {
-        const p = screenToWorld(clientX, clientY);
-        loadLongVideoRefs(dst, p.x - 60, p.y - 60);
-      }]);
+      flash('在导演台的公共参考图或本段参考图区加载图片');
+      return;
     }
     if (dst.type === 'image' || dst.type === 'wf') {
       items.push(['文本节点', () => createLinkedSource(toId, key, 'text', clientX, clientY)]);
