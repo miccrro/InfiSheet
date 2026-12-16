@@ -5510,7 +5510,7 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 
 .h3-shot-local-bar { margin-top: 7px; }
 .h3-video-refs:empty, .h3-video-refs[hidden] { display: none; }
-.h3-video-refs[data-h3-shot-local], .h3-video-refs[data-h3-shot-common] { margin-top: 5px; }
+
 .h3-shot-use-ref { gap: 4px; padding: 2px 4px; border-radius: 5px; border: 1px solid var(--line); }
 .h3-shot-use-ref .h3-video-ref { border: 0; padding: 0; }
 .h3-shot-use-ref:has(input:not(:checked)) img { opacity: 0.45; }
@@ -5564,7 +5564,10 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 
 .h3-video-refbar { flex-wrap: nowrap; }
 .h3-video-refbar .h3-video-refs { min-width: 0; }
-.h3-video-refs[data-h3-shot-local] { margin-top: 0; }
+.h3-video-refbar:has([data-h3-shot-local]) { overflow-x: auto; }
+.h3-video-refbar [data-h3-shot-local], .h3-video-refbar [data-h3-shot-common] { flex: 0 0 auto; margin: 0; overflow: visible; }
+.h3-video-refbar [data-h3-shot-common] { padding-inline-start: 8px; border-inline-start: 1px solid var(--line); }
+.h3-video-refbar [data-h3-shot-common][hidden] { display: none; }
 .h3-shot-local-bar { display: block; margin-bottom: 5px; }
 .h3-director-timeline button.h3-ref-action {
   display: grid;

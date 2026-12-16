@@ -11110,8 +11110,8 @@
         <div class="h3-video-refbar">
           <button type="button" class="h3-ref-action" data-shot-upload aria-label="上传分镜 ${i + 1} 参考图">${icon('plus')}<span>上传</span></button>
           <div class="h3-video-refs" data-h3-shot-local></div>
-        </div>
-        <div class="h3-video-refs" data-h3-shot-common></div>`;
+          <div class="h3-video-refs" data-h3-shot-common></div>
+        </div>`;
       const seconds = group.querySelector('input[type="number"]');
       const time = group.querySelector('.director-shot-heading span');
       seconds.value = time.textContent = shot.seconds;
