@@ -5499,3 +5499,6 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
   color: var(--text);
   font: inherit;
 }
+
+.node.director .port.in { top: calc(50% - 10px); }
+.director-linked-refs { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }

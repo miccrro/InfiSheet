@@ -844,6 +844,9 @@
       card.appendChild(videoOut);
     } else if (n.type === 'director') {
       body.appendChild(buildDirectorBody(n));
+      const directorIn = makeTypedPort(n, 'in', 'image', linkedInputs.has('in'), '连接图片节点，作为所有分镜共用的参考图');
+      directorIn.onpointerdown = (ev) => { ev.stopPropagation(); startPortDrag(ev, n.id, 'in'); };
+      card.appendChild(directorIn);
     } else if (n.type === 'wf') {
       body.appendChild(n.generationMode === 'audio' ? buildOutBody(n) : buildWfBody(n, linkedInputs));
       const wfIn = makeTypedPort(n, 'in', 'any', linkedInputs.size > 0, '拖动可反向接线；点一下打开设置');
@@ -10326,7 +10329,7 @@
   // 哪些输入口能接多张：文本 / 图片 / 视频节点的 `in` 口可以同时接提示词和参考素材；
   // 工作流插槽和图片输出口仍然一对一（一个插槽只能有一个来源，多来源在提交图上无法表达）。
   function isMultiIn(n, key) {
-    return !!n && (n.type === 'image' || n.type === 'text' || n.type === 'video') && key === 'in';
+    return !!n && (n.type === 'image' || n.type === 'text' || n.type === 'video' || n.type === 'director') && key === 'in';
   }
 
   // 连线变了要立刻更新参考图缩略图：rerenderNode 在「用户正在这个节点里输入」时会跳过重建，
@@ -10338,6 +10341,10 @@
     if (n.type === 'video' && n.gen) {
       renderRefs(n);
       refreshVideoPreview(n);
+    }
+    if (n.type === 'director') {
+      const refs = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"] .director-linked-refs`);
+      if (refs) refs.textContent = directorRefSummary(n);
     }
     const port = portCache.get(`${id}:in`);
     if (port) {
@@ -10354,6 +10361,10 @@
     if (from === to) { flash('不能把节点连到自己'); return false; }   // 自己连自己会让提交图出现无用连线
     const a = (portCache.get(`${from}:out`) || {}).dataset;
     const dst = getNode(to);
+    if (dst?.type === 'director' && getNode(from)?.type !== 'image') {
+      flash('导演台参考图入口只接图片节点');
+      return false;
+    }
     if (dst && dst.type === 'wf') {
       const srcKind = a && a.kind;
       if (key === 'in') {
@@ -10492,6 +10503,16 @@
     return graph;
   }
 
+  function directorLinkedImages(n) {
+    return state.links.filter((link) => link.to === n.id && link.toKey === 'in')
+      .map((link) => getNode(link.from)).filter((node) => node?.type === 'image');
+  }
+
+  function directorRefSummary(n) {
+    const names = directorLinkedImages(n).map((node) => node.title);
+    return names.length ? `共用参考图（接在分镜上传图之后）：${names.join('、')}` : '连接图片节点，为所有分镜添加共用参考图';
+  }
+
   function buildDirectorBody(n) {
     const form = document.createElement('form');
     form.className = 'director-form';
@@ -10502,6 +10523,7 @@
           <label>采样 <select name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
           <span>9:16 · 24 fps</span>
         </div>
+        <div class="director-linked-refs"></div>
         <div class="director-shots"></div>
         <div class="director-controls">
           <button type="button" class="director-add">＋ 分镜</button>
@@ -10510,6 +10532,9 @@
       </fieldset>
       <div class="director-status" role="status"></div>`;
     const d = n.director;
+    const linkedRefs = form.querySelector('.director-linked-refs');
+    linkedRefs.hidden = d.task !== 'r2v';
+    linkedRefs.textContent = directorRefSummary(n);
     const fieldset = form.querySelector('fieldset');
     fieldset.disabled = n.status === 'running' || n.status === 'queued' || !!n.directorUpload;
     const saveEdit = () => { queueSave(); commit(); };
@@ -10630,8 +10655,10 @@
 
   async function runDirector(n) {
     if (n.status === 'running' || n.status === 'queued' || n.directorUpload) return;
-    const badShot = n.director.shots.findIndex((shot) => !shot.prompt.trim()
-      || (n.director.task === 'r2v' && !shot.refs.length));
+    const director = structuredClone(n.director);
+    const linkedImages = director.task === 'r2v' ? directorLinkedImages(n) : [];
+    const badShot = director.shots.findIndex((shot) => !shot.prompt.trim()
+      || (director.task === 'r2v' && !shot.refs.length && !linkedImages.length));
     if (badShot >= 0) {
       n.statusText = `请补全分镜 ${badShot + 1} 的提示词${n.director.task === 'r2v' ? '和参考图' : ''}`;
       rerenderNode(n.id, true);
@@ -10641,9 +10668,23 @@
     n.statusText = '正在提交…';
     rerenderNode(n.id, true);
     try {
+      if (director.shots.some((shot) => director.task === 'r2v' && shot.refs.length + linkedImages.length > H3_DIRECTOR_MAX_REFS)) {
+        throw new Error(`每个分镜最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图，包括共用参考图`);
+      }
+      const linkedRefs = [];
+      for (const image of linkedImages) {
+        if (!image.dataURL) throw new Error(`图片节点「${image.title}」还没有图片`);
+        const filename = await ensureUploaded(image);
+        const subfolder = image.subfolder || new URL(image.dataURL, location.href).searchParams.get('subfolder') || '';
+        linkedRefs.push({
+          imageFile: [subfolder, filename].filter(Boolean).join('/'),
+          fileName: image.filename || filename, type: 'input', subfolder,
+        });
+      }
+      for (const shot of director.shots) shot.refs.push(...linkedRefs);
       const template = await api('/h3-director-workflow.json');
       if (!template['50']) throw new Error(template.error || '导演台工作流加载失败');
-      const graph = buildDirectorGraph(template, n.director,
+      const graph = buildDirectorGraph(template, director,
         `infisheet-${state.projectId || state.bootAt}-${n.id}`);
       if (getNode(n.id) !== n) return;
       const result = await postJson('/api/run', { graph });
@@ -13389,7 +13430,7 @@
   // 和「图片」（空白节点，等拖文件进来）分开，是因为多数人双击画布就是想放一张图。
   // 复用同一个 input：每次都新建的话，选过的文件会一直挂在内存里；清 value 是为了
   // 能把同一张图再选一次（不清空不触发 change）。
-  function pickImageFiles(x, y) {
+  function pickImageFiles(x, y, onAdded) {
     let inp = document.getElementById('imgPicker');
     if (!inp) {
       inp = document.createElement('input');
@@ -13407,7 +13448,8 @@
       if (!files.length) { flash('只能加载图片文件（PNG / JPG / WEBP）'); return; }
       for (let i = 0; i < files.length; i++) {
         // plain: 加载进来的就是一张图，节点下面不拖生成面板（要生成点标题上的「生成」药丸）
-        await addImageFromFile(files[i], x + i * 30, y + i * 30, { plain: true });
+        const node = await addImageFromFile(files[i], x + i * 30, y + i * 30, { plain: true });
+        onAdded?.(node);
       }
       flash(files.length > 1 ? `已加载 ${files.length} 张图片` : `已加载「${files[0].name}」`);
     };
@@ -14250,6 +14292,14 @@
     const dst = getNode(toId);
     if (!dst) return;
     const items = [];
+    if (dst.type === 'director') {
+      items.push(['加载图片并连线…', () => {
+        const p = screenToWorld(clientX, clientY);
+        pickImageFiles(p.x - 60, p.y - 60, (node) => {
+          if (getNode(toId) === dst) addLink(node.id, toId, key);
+        });
+      }]);
+    }
     if (dst.type === 'image' || dst.type === 'wf') {
       items.push(['文本节点', () => createLinkedSource(toId, key, 'text', clientX, clientY)]);
     }
