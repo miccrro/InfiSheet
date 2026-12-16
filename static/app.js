@@ -10847,21 +10847,23 @@
     panel.innerHTML = `
       <form>
         <fieldset>
-          <section class="director-timeline" aria-label="分镜时间线">
-            <div class="director-ruler" aria-hidden="true"></div>
-            <div class="director-track"></div>
-          </section>
-          <div class="h3-video-refbar">
-            <strong>公共参考图</strong>
-            <button type="button" data-h3-upload>上传图片</button>
-            <button type="button" data-h3-choose>从画布选图</button>
+          <div class="director-scroll-content">
+            <section class="director-timeline" aria-label="分镜时间线">
+              <div class="director-ruler" aria-hidden="true"></div>
+              <div class="director-track"></div>
+            </section>
+            <div class="h3-video-refbar">
+              <strong>公共参考图</strong>
+              <button type="button" data-h3-upload>上传图片</button>
+              <button type="button" data-h3-choose>从画布选图</button>
+            </div>
+            <div class="director-linked-refs h3-video-refs"></div>
+            <div class="director-controls h3-video-continuity">
+              <label><input type="checkbox" name="continuity"> 段间衔接</label>
+              <label>衔接帧数 <select name="overlap"><option>5</option><option>22</option><option>39</option><option>56</option></select></label>
+            </div>
+            <div class="h3-video-shots"></div>
           </div>
-          <div class="director-linked-refs h3-video-refs"></div>
-          <div class="director-controls h3-video-continuity">
-            <label><input type="checkbox" name="continuity"> 段间衔接</label>
-            <label>衔接帧数 <select name="overlap"><option>5</option><option>22</option><option>39</option><option>56</option></select></label>
-          </div>
-          <div class="h3-video-shots"></div>
           <div class="director-controls director-output-controls director-actions">
             <label>采样 <select aria-label="采样步数" name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
             <label>宽 <input name="outputWidth" aria-label="输出宽度" type="number" min="32" max="8192" step="32" required></label>
@@ -10919,8 +10921,9 @@
     overlap.disabled = !d.continuity;
     overlap.onchange = () => { d.overlap = Number(overlap.value); save(); };
     const shots = panel.querySelector('.h3-video-shots');
-    shots.addEventListener('wheel', (ev) => {
-      if (shots.scrollHeight > shots.clientHeight) ev.stopPropagation();
+    const scrollContent = panel.querySelector('.director-scroll-content');
+    scrollContent.addEventListener('wheel', (ev) => {
+      if (scrollContent.scrollHeight > scrollContent.clientHeight) ev.stopPropagation();
     }, { passive: true });
     const openShot = d.shots.some((shot) => shot.id === n.h3OpenShot) ? n.h3OpenShot : d.shots[0]?.id;
     n.h3OpenShot = openShot;
@@ -11017,13 +11020,14 @@
     const panel = document.createElement('div');
     panel.className = 'director-form';
     panel.appendChild(buildDirectorTimeline(n));
+    const scrollContent = panel.querySelector('.director-scroll-content');
     for (const artifact of n.artifacts || []) {
       const player = document.createElement('video');
       player.controls = true;
       player.preload = 'metadata';
       player.src = artifactURL(artifact);
       player.onpointerdown = (ev) => ev.stopPropagation();
-      panel.appendChild(player);
+      scrollContent.appendChild(player);
     }
     if (n.director.report) {
       const report = document.createElement('details');
@@ -11032,7 +11036,7 @@
       const content = document.createElement('pre');
       content.textContent = n.director.report;
       report.append(summary, content);
-      panel.appendChild(report);
+      scrollContent.appendChild(report);
     }
     return panel;
   }
