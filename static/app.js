@@ -10539,6 +10539,19 @@
       output: { ...defaults.output, ...previous.output },
       runSelectEnabled: false, runSelection: [],
     };
+    const outputSettings = director.outputSettings || {};
+    if (outputSettings.width && outputSettings.height) {
+      const { width, height } = outputSettings;
+      Object.assign(timeline, { width, height });
+      const divisor = (a, b) => b ? divisor(b, a % b) : a;
+      const common = divisor(width, height);
+      Object.assign(timeline.output, {
+        mode: 'fixed', width, height, aspectRatio: `${width / common}:${height / common}`,
+        megapixels: width * height / 1e6, longEdge: Math.max(width, height),
+      });
+    }
+    if (outputSettings.fps) timeline.frameRate = outputSettings.fps;
+    if (outputSettings.audio) timeline.output.audioMode = outputSettings.audio;
     if (taskType !== native?.task_type) timeline.timelineMode = 'prompt_batch';
     const activeTask = String(taskType).split(' ')[0];
     if (timeline.batchWorkspaces) delete timeline.batchWorkspaces[activeTask];
@@ -10776,7 +10789,7 @@
     const ruler = timeline.querySelector('.director-ruler');
     const track = timeline.querySelector('.director-track');
     const shots = n.director.shots;
-    const fps = n.director.native?.frame_rate || 24;
+    const fps = n.director.outputSettings?.fps || n.director.native?.frame_rate || 24;
     const frames = shots.map((shot) => Math.max(5, Math.ceil((Math.round(shot.seconds * fps) - 5) / 17) * 17 + 5));
     const total = frames.reduce((sum, count) => sum + count, 0);
     const format = (count) => `${Number((count / fps).toFixed(2))} 秒`;
@@ -10827,8 +10840,12 @@
     panel.innerHTML = `
       <form>
         <fieldset>
-          <div class="director-controls">
+          <div class="director-controls director-output-controls">
             <label>采样 <select aria-label="采样步数" name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
+            <label>宽 <input name="outputWidth" aria-label="输出宽度" type="number" min="32" max="8192" step="32" required></label>
+            <label>高 <input name="outputHeight" aria-label="输出高度" type="number" min="32" max="8192" step="32" required></label>
+            <label>帧率 <input name="outputFps" type="number" min="1" max="240" step="0.01" required></label>
+            <label>声音 <select name="outputAudio"><option value="generate">生成声音</option><option value="source">使用原声</option><option value="mute">静音</option></select></label>
             <button type="button" data-advanced>高级编辑</button>
           </div>
           <section class="director-timeline" aria-label="分镜时间线">
@@ -10861,6 +10878,30 @@
     const steps = fields.namedItem('steps');
     steps.value = d.steps;
     steps.onchange = () => { d.steps = Number(steps.value); save(); };
+    const original = d.native ? JSON.parse(d.native.timeline_data) : {};
+    const width = fields.namedItem('outputWidth');
+    const height = fields.namedItem('outputHeight');
+    const fps = fields.namedItem('outputFps');
+    const audio = fields.namedItem('outputAudio');
+    width.value = d.outputSettings?.width ?? original.output?.width ?? original.width ?? 768;
+    height.value = d.outputSettings?.height ?? original.output?.height ?? original.height ?? 1344;
+    fps.value = d.outputSettings?.fps ?? original.frameRate ?? 24;
+    audio.value = d.outputSettings?.audio ?? original.output?.audioMode ?? 'generate';
+    width.onchange = height.onchange = () => {
+      if (!width.validity.valid || !height.validity.valid) return;
+      d.outputSettings = { ...d.outputSettings, width: width.valueAsNumber, height: height.valueAsNumber };
+      save();
+    };
+    fps.onchange = () => {
+      if (!fps.validity.valid) return;
+      d.outputSettings = { ...d.outputSettings, fps: fps.valueAsNumber };
+      paintDirectorTimeline(n, panel);
+      save();
+    };
+    audio.onchange = () => {
+      d.outputSettings = { ...d.outputSettings, audio: audio.value };
+      save();
+    };
     panel.querySelector('[data-advanced]').onclick = () => openDirectorEditor(n);
     panel.querySelector('[data-h3-upload]').onclick = () => loadLongVideoRefs(n, n.x - nodeWidth(n) - 120, n.y);
     panel.querySelector('[data-h3-choose]').onclick = (ev) => {
@@ -11012,6 +11053,7 @@
           const value = Object.fromEntries(widgets.map(({ name, value }) => [name, value]));
           if (value.timeline_data === n.director.native?.timeline_data) return;
           n.director.native = value;
+          delete n.director.outputSettings;
           const timeline = JSON.parse(value.timeline_data);
           if (timeline.segments?.length) {
             const previous = new Map(n.director.shots.map((shot) => [shot.id, shot]));

@@ -5543,3 +5543,7 @@ body.single-sel .generation-node.image.selected .thumb.is-empty,
 .director-track-segment strong, .director-track-segment span { position: absolute; left: 0; right: 0; padding: 2px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #000b; color: #fff; font-size: 10px; }
 .director-track-segment strong { top: 0; }
 .director-track-segment span { bottom: 0; }
+
+.director-output-controls label { white-space: nowrap; }
+.director-output-controls input { width: 65px; min-width: 0; }
+.director-output-controls select { width: auto; }
