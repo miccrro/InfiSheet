@@ -2100,17 +2100,15 @@
     wrap.onclick = (ev) => { if (ev.target === wrap) done(); };
   }
 
-  function pollPrompt(pid, onTick, onDone, onDirectorEvents) {
+  function pollPrompt(pid, onTick, onDone) {
     const t0 = Date.now();
     let lostPolls = 0;
     // 取消之后，那一两次「已经在飞」的请求回来照样会走完 then —— 不挡的话它会把
     // 「已取消」刷成「生成中」，甚至按中断报错。停机后一律不许再回调。
     let stopped = false;
     const timer = setInterval(async () => {
-      const directorQuery = onDirectorEvents ? '&director=1' : '';
-      const res = await api(`/api/job?pid=${encodeURIComponent(pid)}${directorQuery}`);
+      const res = await api(`/api/job?pid=${encodeURIComponent(pid)}`);
       if (stopped) return;
-      if (res.director_events) onDirectorEvents?.(res.director_events);
       const secs = Math.round((Date.now() - t0) / 1000);
       // 第 4 个参数是「哪里报错」：服务端从 execution_error 里拆出来的节点 id / 标题 / 异常。
       // 少了它，前端只能拿到一坨字符串，说不清是哪个节点坏的。
@@ -10442,8 +10440,6 @@
 
   function removeNode(id) {
     const gone = getNode(id);
-    const directorEditor = document.getElementById('h3DirectorEditor');
-    if (directorEditor && directorEditor._directorNode === gone) directorEditor.close();
     const targets = state.links.filter((link) => link.from === id).map((link) => link.to);
     if (gone && gone.timer) clearInterval(gone.timer);   // 先停轮询再移除，否则定时器会一直查
     if (slotSheetNode === id) closeSlotSheet();
@@ -10846,7 +10842,6 @@
             <label>高 <input name="outputHeight" aria-label="输出高度" type="number" min="32" max="8192" step="32" required></label>
             <label>帧率 <input name="outputFps" type="number" min="1" max="240" step="0.01" required></label>
             <label>声音 <select name="outputAudio"><option value="generate">生成声音</option><option value="source">使用原声</option><option value="mute">静音</option></select></label>
-            <button type="button" data-advanced>高级编辑</button>
           </div>
           <section class="director-timeline" aria-label="分镜时间线">
             <div class="director-ruler" aria-hidden="true"></div>
@@ -10902,7 +10897,6 @@
       d.outputSettings = { ...d.outputSettings, audio: audio.value };
       save();
     };
-    panel.querySelector('[data-advanced]').onclick = () => openDirectorEditor(n);
     panel.querySelector('[data-h3-upload]').onclick = () => loadLongVideoRefs(n, n.x - nodeWidth(n) - 120, n.y);
     panel.querySelector('[data-h3-choose]').onclick = (ev) => {
       openCanvasMaterialMenu(ev.currentTarget, n, (image) => addLink(image.id, n.id, 'in'));
@@ -11010,106 +11004,6 @@
   }
 
 
-  async function openDirectorEditor(n) {
-    if (document.getElementById('h3DirectorEditor')) return;
-    const dialog = document.createElement('dialog');
-    dialog.id = 'h3DirectorEditor';
-    dialog.className = 'director-editor';
-    dialog.innerHTML = `
-      <header><strong>H3 导演台</strong><span role="status">正在加载原版导演台…</span>
-        <button type="button" data-run class="primary" disabled>生成视频</button>
-        <button type="button" data-close aria-label="关闭导演台">关闭</button>
-      </header>
-      <div class="director-editor-content"></div>`;
-    document.body.appendChild(dialog);
-    dialog.show();
-    let editor;
-    dialog.querySelector('[data-close]').onclick = () => dialog.close();
-    dialog.onclose = () => {
-      if (editor) {
-        editor.flushTimelineSync();
-        editor.destroy();
-      }
-      dialog.remove();
-      if (getNode(n.id) === n) { rerenderNode(n.id, true); queueSave(); commit(); }
-    };
-    const status = dialog.querySelector('[role=status]');
-    const run = dialog.querySelector('[data-run]');
-    try {
-      const [{ MiniMaxH3DirectorEditor }, graph] = await Promise.all([
-        import('/api/h3-director/minimax_timeline.js'),
-        api('/h3-director-workflow.json'),
-      ]);
-      if (!dialog.open || getNode(n.id) !== n) return;
-      const directorInputs = directorInputsForTimeline(n, graph, n.director);
-      const widgets = ['timeline_data', 'task_type', 'global_prompt', 'total_frames', 'frame_rate', 'width', 'height', 'ref_max_size']
-        .map((name) => ({ name, value: directorInputs[name] }));
-      for (const widget of widgets) {
-        if (Array.isArray(widget.value)) widget.value = JSON.parse(directorInputs.timeline_data)[widget.name];
-      }
-      const host = {
-        id: 50, widgets, inputs: [], size: [900, 700],
-        setDirtyCanvas() {
-          const value = Object.fromEntries(widgets.map(({ name, value }) => [name, value]));
-          if (value.timeline_data === n.director.native?.timeline_data) return;
-          n.director.native = value;
-          delete n.director.outputSettings;
-          const timeline = JSON.parse(value.timeline_data);
-          if (timeline.segments?.length) {
-            const previous = new Map(n.director.shots.map((shot) => [shot.id, shot]));
-            n.director.shots = timeline.segments.map((segment) => ({
-              ...segment, id: segment.id || uid('shot'), prompt: segment.prompt || '',
-              excludedCommonRefs: previous.get(segment.id)?.excludedCommonRefs,
-              imageMentions: previous.get(segment.id)?.imageMentions,
-              seconds: segment.durationSec || Number(((segment.frameCount || segment.length) / timeline.frameRate).toFixed(1)) || 5,
-            }));
-          }
-          n.director.continuity = !!timeline.output?.continuityEnabled;
-          n.director.overlap = timeline.output?.continuityOverlapFrames || 5;
-          if (getNode(n.id) === n) queueSave();
-        },
-      };
-      const container = dialog.querySelector('.director-editor-content');
-      editor = new MiniMaxH3DirectorEditor(host, container, {});
-      run.onclick = () => { editor.flushTimelineSync(); runDirector(n); };
-      dialog._directorNode = n;
-      dialog._directorEditor = editor;
-      const linkedImages = directorLinkedImages(n).filter((image) => image.dataURL);
-      if (linkedImages.length) {
-        const strip = document.createElement('div');
-        strip.className = 'director-editor-refs';
-        strip.textContent = '画布连入的共用参考图';
-        for (const image of linkedImages) {
-          const thumbnail = document.createElement('img');
-          thumbnail.src = image.dataURL;
-          thumbnail.alt = image.title;
-          strip.appendChild(thumbnail);
-        }
-        container.before(strip);
-      }
-      updateDirectorEditorStatus(n);
-    } catch (err) {
-      status.textContent = `导演台加载失败：${err.message}`;
-    }
-  }
-
-  function updateDirectorEditorStatus(n, progress) {
-    const dialog = document.getElementById('h3DirectorEditor');
-    if (dialog?._directorNode !== n) return;
-    const busy = n.status === 'running' || n.status === 'queued';
-    dialog.querySelector('[data-run]').disabled = busy;
-    dialog.querySelector('[role=status]').textContent = n.statusText || '';
-    if (n.status === 'error') dialog._directorEditor.setRunError(n.statusText);
-    else if (typeof progress === 'number' || n.status === 'done') {
-      const done = n.status === 'done';
-      const value = done ? 100 : progress;
-      dialog._directorEditor.setRunProgress({
-        phase: done ? 'done' : 'sample', phase_label: n.statusText,
-        phase_value: value, phase_max: 100, overall_value: value, overall_max: 100,
-      });
-    }
-  }
-
   function buildDirectorBody(n) {
     const panel = document.createElement('div');
     panel.className = 'director-form';
@@ -11146,7 +11040,6 @@
     n.statusText = '正在提交…';
     const job = newJob(n, 'wf', { title: n.title });
     const canceled = () => job.phase === 'canceled' || getNode(n.id) !== n;
-    updateDirectorEditorStatus(n);
     rerenderNode(n.id, true);
     try {
       const graph = await api('/h3-director-workflow.json');
@@ -11229,16 +11122,13 @@
       }
       n.status = 'queued';
       n.statusText = '排队中';
-      updateDirectorEditorStatus(n);
       patchJob(job, { phase: 'queued', pid: result.prompt_id });
-      const seenDirectorEvents = {};
       job.poll = pollPrompt(result.prompt_id, (phase, secs, progress) => {
         patchJob(job, { phase: phase === '生成中' ? 'running' : 'queued', secs, progress });
         if (getNode(n.id) !== n) return;
         n.statusText = `${phase}${pctText(progress)}`;
         const status = nodesEl.querySelector(`[data-id="${CSS.escape(n.id)}"] .director-status`);
         if (status) status.textContent = n.statusText;
-        updateDirectorEditorStatus(n, progress);
       }, (artifacts, error, _secs, detail, texts) => {
         job.poll = null;
         const videos = artifacts.filter((artifact) => artifact.kind === 'video' && String(artifact.node) === '15');
@@ -11251,17 +11141,7 @@
           n.artifacts = videos;
           n.director.report = texts.filter((item) => String(item.node) === '52').map((item) => item.text).join('\n');
         }
-        updateDirectorEditorStatus(n);
         rerenderNode(n.id, true); queueSave(); commit();
-      }, (events) => {
-        const dialog = document.getElementById('h3DirectorEditor');
-        if (dialog?._directorNode !== n) return;
-        for (const [type, event] of Object.entries(events)) {
-          if (seenDirectorEvents[type] === event.id) continue;
-          seenDirectorEvents[type] = event.id;
-          if (type === 'progress') dialog._directorEditor.setRunProgress(event.detail);
-          if (type === 'preview') dialog._directorEditor.setLiveSamplePreview(event.detail);
-        }
       });
       if (getNode(n.id) === n) rerenderNode(n.id, true);
     } catch (err) {
@@ -11269,7 +11149,6 @@
       n.status = 'error';
       n.statusText = `提交失败：${err.message}`;
       finishJob(job, 'error', err.message);
-      updateDirectorEditorStatus(n);
       rerenderNode(n.id, true);
     }
   }
@@ -12016,7 +11895,6 @@
       if (n.type === 'director') {
         n.status = 'idle';
         n.statusText = '已取消';
-        updateDirectorEditorStatus(n);
         rerenderNode(n.id, true);
       }
       if (n.type === 'wf') {
@@ -12825,7 +12703,6 @@
 
   function load(data) {
     if (!data || !Array.isArray(data.nodes)) return false;
-    document.getElementById('h3DirectorEditor')?.close();
     const storyboardPage = document.getElementById('storyboardPage');
     if (!undoStack.applying) storyboardPage?.close();
     else closePopMenu();
