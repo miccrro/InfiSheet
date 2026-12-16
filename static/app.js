@@ -10358,8 +10358,13 @@
     }
     if (n.type === 'director' || n.gen?.videoType === H3_LONG_VIDEO.id) {
       const refs = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"] .director-linked-refs`);
-      if (refs && n.type === 'video') paintLongVideoRefs(n, refs);
-      else if (refs) refs.textContent = directorRefSummary(n);
+      if (refs && n.type === 'video') {
+        paintLongVideoRefs(n, refs);
+        refs.closest('form').querySelectorAll('[data-h3-shot-common]').forEach((container) => {
+          const shot = n.director.shots.find((item) => item.id === container.dataset.h3ShotCommon);
+          if (shot) paintShotCommonRefs(n, shot, container);
+        });
+      } else if (refs) refs.textContent = directorRefSummary(n);
     }
     const port = portCache.get(`${id}:in`);
     if (port) {
@@ -10533,8 +10538,10 @@
   function directorInputsForVideo(n, graph, director) {
     const native = director.native;
     const previous = native ? JSON.parse(native.timeline_data) : {};
-    const hasRefs = directorLinkedImages(n).length > 0 || n.gen.reference || previous.global?.refs?.length
-      || director.shots.some((shot) => shot.refs?.length);
+    const publicRefs = longVideoCommonRefs(n).filter((ref) => ref.url);
+    const hasRefs = previous.global?.refs?.length || previous.global?.refVideos?.length || previous.global?.refAudios?.length
+      || director.shots.some((shot) => shot.refs?.length || shot.refVideos?.length || shot.refAudios?.length
+        || publicRefs.some((ref) => usesCommonRef(shot, ref.key)));
     const task = hasRefs ? 'r2v' : 't2v';
     const base = buildDirectorGraph(graph, { ...director, task }, '')['50'].inputs;
     const inputs = { ...base, ...native };
@@ -10557,6 +10564,7 @@
       const segment = { ...shot, start, length: frameCount, frameCount, durationSec: shot.seconds,
         prompt: shot.prompt.trim(), continuityFromPrev: index > 0 && shot.continuityFromPrev !== false };
       delete segment.seconds;
+      delete segment.excludedCommonRefs;
       start += frameCount;
       return segment;
     });
@@ -10582,31 +10590,120 @@
     return n.director;
   }
 
+  const uploadingH3Refs = new WeakSet();
+
+  function longVideoCommonRefs(n) {
+    const linked = directorLinkedImages(n);
+    const refs = linked.map((image) => ({ key: image.id, url: image.dataURL, name: image.title, image }));
+    const inherited = n.gen.reference;
+    if (inherited && !linked.some((image) => image.dataURL === inherited)) {
+      refs.push({ key: 'uploaded', url: inherited, name: '已上传图片' });
+    }
+    return refs;
+  }
+
+  function usesCommonRef(shot, key) {
+    return !shot.excludedCommonRefs?.includes(key);
+  }
+
+  function h3ReferenceTile(url, name) {
+    const tile = document.createElement('div');
+    tile.className = 'h3-video-ref';
+    if (url) {
+      const thumbnail = document.createElement('img');
+      thumbnail.src = url;
+      thumbnail.alt = '';
+      thumbnail.draggable = false;
+      tile.appendChild(thumbnail);
+    }
+    const label = document.createElement('span');
+    label.textContent = url ? name : `${name}（无图片）`;
+    label.title = label.textContent;
+    tile.appendChild(label);
+    return tile;
+  }
+
+  function shotImageURL(ref) {
+    if (ref.imageB64) return ref.imageB64.startsWith('data:') ? ref.imageB64 : `data:image/png;base64,${ref.imageB64}`;
+    const path = String(ref.imageFile || ref.fileName || '').replace(/\\/g, '/').split('/');
+    const filename = path.pop();
+    return filename ? artifactURL({ filename, subfolder: path.join('/') || ref.subfolder, type: ref.type || 'input' }) : '';
+  }
+
+  function paintShotCommonRefs(n, shot, container) {
+    container.replaceChildren();
+    const refs = longVideoCommonRefs(n).filter((ref) => ref.url);
+    container.hidden = !refs.length;
+    if (!refs.length) return;
+    const heading = document.createElement('span');
+    heading.textContent = '使用公共图';
+    heading.className = 'h3-shot-public-label';
+    container.appendChild(heading);
+    for (const { key, url, name } of refs) {
+      const label = document.createElement('label');
+      label.className = 'h3-shot-use-ref';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = usesCommonRef(shot, key);
+      input.disabled = !!n.gen.busy;
+      input.setAttribute('aria-label', `使用公共参考图 ${name}`);
+      input.onchange = () => {
+        const excluded = new Set(shot.excludedCommonRefs || []);
+        if (input.checked) excluded.delete(key);
+        else excluded.add(key);
+        shot.excludedCommonRefs = [...excluded];
+        queueSave(); commit();
+      };
+      label.append(input, h3ReferenceTile(url, name));
+      container.appendChild(label);
+    }
+  }
+
+  async function uploadH3ShotImages(n, shot, files) {
+    if (!files.length || uploadingH3Refs.has(n) || n.gen.busy) return;
+    uploadingH3Refs.add(n);
+    const current = () => getNode(n.id) === n && n.director.shots.includes(shot);
+    let failure = '';
+    rerenderNode(n.id, true);
+    try {
+      shot.refs ||= [];
+      if (shot.refs.length + files.length > H3_DIRECTOR_MAX_REFS) {
+        throw new Error(`每个分镜最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图`);
+      }
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) throw new Error('请选择图片文件');
+        const body = new FormData();
+        body.append('image', file, file.name);
+        const uploaded = await api('/api/upload', { method: 'POST', body });
+        if (!current()) return;
+        if (!uploaded.ok || !uploaded.image) throw new Error(uploaded.error || '上传失败');
+        const used = new Set(shot.refs.map((ref) => ref.index));
+        const index = Array.from({ length: H3_DIRECTOR_MAX_REFS }, (_, i) => i).find((i) => !used.has(i));
+        shot.refs.push({
+          index, imageFile: [uploaded.subfolder, uploaded.image].filter(Boolean).join('/'),
+          fileName: file.name, type: uploaded.type || 'input', subfolder: uploaded.subfolder || '',
+        });
+      }
+    } catch (err) {
+      failure = err.message;
+    } finally {
+      uploadingH3Refs.delete(n);
+      if (current()) {
+        queueSave(); commit(); rerenderNode(n.id, true);
+        if (failure) flash(failure);
+      }
+    }
+  }
+
   function paintLongVideoRefs(n, container) {
     container.replaceChildren();
-    const linked = directorLinkedImages(n);
-    const inherited = n.gen.reference;
-    const refs = linked.map((image) => ({ url: image.dataURL, name: image.title, image }));
-    if (inherited && !linked.some((image) => image.dataURL === inherited)) {
-      refs.push({ url: inherited, name: '已上传图片' });
-    }
+    const refs = longVideoCommonRefs(n);
     if (!refs.length) {
       container.textContent = '上传图片、从画布选图，或直接连线';
       return;
     }
     for (const { url, name, image } of refs) {
-      const tile = document.createElement('div');
-      tile.className = 'h3-video-ref';
-      if (url) {
-        const thumbnail = document.createElement('img');
-        thumbnail.src = url;
-        thumbnail.alt = '';
-        thumbnail.draggable = false;
-        tile.appendChild(thumbnail);
-      }
-      const label = document.createElement('span');
-      label.textContent = url ? name : `${name}（无图片）`;
-      label.title = label.textContent;
+      const tile = h3ReferenceTile(url, name);
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = '×';
@@ -10622,7 +10719,7 @@
         rerenderNode(n.id, true);
         queueSave(); commit();
       };
-      tile.append(label, remove);
+      tile.appendChild(remove);
       container.appendChild(tile);
     }
   }
@@ -10648,7 +10745,7 @@
             <button type="button" data-advanced>高级编辑</button>
           </div>
           <div class="h3-video-refbar">
-            <strong>共用参考图</strong>
+            <strong>公共参考图</strong>
             <button type="button" data-h3-upload>上传图片</button>
             <button type="button" data-h3-choose>从画布选图</button>
           </div>
@@ -10669,7 +10766,7 @@
     const fields = form.elements;
     const save = () => { queueSave(); commit(); };
     const redraw = () => { save(); rerenderNode(n.id, true); };
-    form.querySelector('fieldset').disabled = !!n.gen.busy;
+    form.querySelector('fieldset').disabled = !!n.gen.busy || uploadingH3Refs.has(n);
     const mode = fields.namedItem('mode');
     for (const item of [...VIDEO_TYPE_OPTIONS, H3_LONG_VIDEO]) {
       mode.add(Object.assign(document.createElement('option'), { textContent: item.label, value: item.id }));
@@ -10711,7 +10808,13 @@
           ${i > 0 ? '<label><input type="checkbox"> 接上段</label>' : ''}
           <button type="button">删除</button>
         </div>
-        <textarea rows="3" required aria-label="分镜 ${i + 1} 提示词" placeholder="描述这一段的画面、动作和声音"></textarea>`;
+        <textarea rows="3" required aria-label="分镜 ${i + 1} 提示词" placeholder="描述这一段的画面、动作和声音"></textarea>
+        <div class="h3-video-refbar h3-shot-local-bar">
+          <strong>本段参考图</strong>
+          <button type="button" data-shot-upload aria-label="上传分镜 ${i + 1} 参考图">上传图片</button>
+        </div>
+        <div class="h3-video-refs" data-h3-shot-local></div>
+        <div class="h3-video-refs" data-h3-shot-common></div>`;
       const seconds = group.querySelector('input[type="number"]');
       const time = group.querySelector('summary span');
       seconds.value = time.textContent = shot.seconds;
@@ -10729,7 +10832,31 @@
       prompt.value = shot.prompt;
       prompt.oninput = () => { shot.prompt = prompt.value; queueSave(); };
       prompt.onchange = save;
-      const remove = group.querySelector('button');
+      const local = group.querySelector('[data-h3-shot-local]');
+      const common = group.querySelector('[data-h3-shot-common]');
+      common.dataset.h3ShotCommon = shot.id;
+      paintShotCommonRefs(n, shot, common);
+      for (const [index, ref] of (shot.refs || []).entries()) {
+        const name = ref.fileName || ref.imageFile?.split('/').pop() || `参考图 ${index + 1}`;
+        const tile = h3ReferenceTile(shotImageURL(ref), name);
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.textContent = '×';
+        clear.setAttribute('aria-label', `移除分镜 ${i + 1} 参考图 ${name}`);
+        clear.onclick = () => { shot.refs.splice(index, 1); redraw(); };
+        tile.appendChild(clear);
+        local.appendChild(tile);
+      }
+      local.hidden = !local.childElementCount;
+      group.querySelector('[data-shot-upload]').onclick = () => {
+        const picker = document.createElement('input');
+        picker.type = 'file';
+        picker.accept = 'image/*';
+        picker.multiple = true;
+        picker.onchange = () => uploadH3ShotImages(n, shot, [...picker.files]);
+        picker.click();
+      };
+      const remove = group.querySelector('.director-controls button');
       remove.disabled = d.shots.length === 1;
       remove.onclick = () => { d.shots.splice(i, 1); redraw(); };
       shots.appendChild(group);
@@ -10743,7 +10870,7 @@
       n.h3OpenShot = shot.id;
       redraw();
     };
-    panel.querySelector('.director-status').textContent = n.gen.status || '';
+    panel.querySelector('.director-status').textContent = uploadingH3Refs.has(n) ? '正在上传分镜参考图…' : n.gen.status || '';
     if (n.director.report) {
       const report = document.createElement('details');
       const summary = document.createElement('summary');
@@ -10816,8 +10943,10 @@
           if (n.type === 'video') {
             const timeline = JSON.parse(value.timeline_data);
             if (timeline.segments?.length) {
+              const previous = new Map(n.director.shots.map((shot) => [shot.id, shot]));
               n.director.shots = timeline.segments.map((segment) => ({
                 ...segment, id: segment.id || uid('shot'), prompt: segment.prompt || '',
+                excludedCommonRefs: previous.get(segment.id)?.excludedCommonRefs,
                 seconds: segment.durationSec || Number(((segment.frameCount || segment.length) / timeline.frameRate).toFixed(1)) || 5,
               }));
             }
@@ -10908,7 +11037,7 @@
 
   async function runDirector(n) {
     const video = n.type === 'video';
-    if (n.status === 'running' || n.status === 'queued' || n.gen?.busy) return;
+    if (n.status === 'running' || n.status === 'queued' || n.gen?.busy || uploadingH3Refs.has(n)) return;
     const director = structuredClone(n.director);
     if (!video && !director.native) return;
     if (video && director.shots.some((shot) => !shot.prompt.trim())) {
@@ -10932,38 +11061,50 @@
       if (canceled()) return;
       if (!graph['50']) throw new Error(graph.error || '导演台工作流加载失败');
       const native = video ? directorInputsForVideo(n, graph, director) : director.native;
-      const linkedImages = String(native.task_type).startsWith('r2v') ? directorLinkedImages(n) : [];
-      const linkedRefs = [];
-      for (const image of linkedImages) {
-        if (!image.dataURL) throw new Error(`图片节点「${image.title}」还没有图片`);
-        const filename = await ensureUploaded(image);
-        if (canceled()) return;
-        const subfolder = image.subfolder || new URL(image.dataURL, location.href).searchParams.get('subfolder') || '';
-        linkedRefs.push({
-          imageFile: [subfolder, filename].filter(Boolean).join('/'),
-          fileName: image.filename || filename, type: 'input', subfolder,
-        });
-      }
-      const inherited = video && n.gen.reference;
-      if (inherited && String(native.task_type).startsWith('r2v') && !linkedImages.some((image) => image.dataURL === inherited)) {
-        const extension = inherited.match(/^data:image\/(png|webp|jpeg)/i)?.[1] || 'png';
-        const filename = await uploadImageData(inherited, `${n.id}-h3-ref.${extension === 'jpeg' ? 'jpg' : extension}`);
-        if (canceled()) return;
-        linkedRefs.push({ imageFile: filename, fileName: filename, type: 'input' });
+      const taskKey = String(native.task_type).split(' ')[0];
+      const useReferences = taskKey === 'r2v' || (video && taskKey === 'mixed');
+      const publicRefs = video ? longVideoCommonRefs(n)
+        : directorLinkedImages(n).map((image) => ({ key: image.id, image, url: image.dataURL, name: image.title }));
+      const linkedRefs = new Map();
+      if (useReferences) {
+        for (const { key, url, image, name } of publicRefs) {
+          if (video && !director.shots.some((shot) => usesCommonRef(shot, key))) continue;
+          if (!url) throw new Error(`图片节点「${name}」还没有图片`);
+          let ref;
+          if (image) {
+            const filename = await ensureUploaded(image);
+            const subfolder = image.subfolder || new URL(url, location.href).searchParams.get('subfolder') || '';
+            ref = { imageFile: [subfolder, filename].filter(Boolean).join('/'),
+              fileName: image.filename || filename, type: 'input', subfolder };
+          } else {
+            const extension = url.match(/^data:image\/(png|webp|jpeg)/i)?.[1] || 'png';
+            const filename = await uploadImageData(url, `${n.id}-h3-ref.${extension === 'jpeg' ? 'jpg' : extension}`);
+            ref = { imageFile: filename, fileName: filename, type: 'input' };
+          }
+          if (canceled()) return;
+          linkedRefs.set(key, ref);
+        }
       }
       const timeline = JSON.parse(native.timeline_data);
-      if (linkedRefs.length) {
-        for (const segment of timeline.segments || []) {
-          const refs = segment.refs || [];
-          if (refs.length + linkedRefs.length > H3_DIRECTOR_MAX_REFS) {
-            throw new Error(`每个素材组最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图，包括共用参考图`);
-          }
-          const used = new Set(refs.map((ref) => ref.index));
-          segment.refs = [...refs, ...linkedRefs.map((ref) => {
-            const index = Array.from({ length: H3_DIRECTOR_MAX_REFS }, (_, i) => i).find((i) => !used.has(i));
-            used.add(index);
-            return { ...ref, index };
-          })];
+      const shotsById = new Map(director.shots.map((shot) => [shot.id, shot]));
+      const globalRefs = timeline.global?.commonEnabled ? timeline.global.refs || [] : [];
+      for (const [i, segment] of (timeline.segments || []).entries()) {
+        if (!useReferences) break;
+        const shot = shotsById.get(segment.id);
+        const segmentTask = String(segment.taskType || taskKey).split(' ')[0];
+        if (video && !['r2v', 't2v', 'mixed'].includes(segmentTask)) continue;
+        const refs = (segment.refs || []).filter((ref) => ref.imageFile || ref.imageB64);
+        const selected = [...linkedRefs].filter(([key]) => !video || usesCommonRef(shot || {}, key));
+        const occupied = new Set([...globalRefs, ...refs].map((ref) => Number(ref.index)));
+        const free = Array.from({ length: H3_DIRECTOR_MAX_REFS }, (_, index) => index).filter((index) => !occupied.has(index));
+        if (selected.length > free.length) {
+          throw new Error(`分镜 ${i + 1} 最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图，包括公共参考图`);
+        }
+        segment.refs = [...refs, ...selected.map(([, ref], index) => ({ ...ref, index: free[index] }))];
+        if (video) {
+          const hasRefs = segment.refs.length || globalRefs.length || segment.refVideos?.length || segment.refAudios?.length
+            || (timeline.global?.commonEnabled && (timeline.global.refVideos?.length || timeline.global.refAudios?.length));
+          segment.taskType = hasRefs ? 'r2v' : 't2v';
         }
       }
       Object.assign(graph['50'].inputs, native, {
