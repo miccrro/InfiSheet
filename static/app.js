@@ -843,15 +843,17 @@
       card.appendChild(videoOut);
     } else if (n.type === 'director') {
       el.style.width = `${DIRECTOR_DEFAULT_WIDTH}px`;
-      card.style.height = `${DIRECTOR_DEFAULT_HEIGHT}px`;
+      card.style.minHeight = `${n.h || DIRECTOR_DEFAULT_HEIGHT}px`;
       body.appendChild(buildDirectorBody(n));
-      const directorIn = makeTypedPort(n, 'in', 'image', linkedInputs.has('in'), '连接图片节点，作为所有分镜共用的参考图');
-      directorIn.onpointerdown = (ev) => { ev.stopPropagation(); startPortDrag(ev, n.id, 'in'); };
-      card.appendChild(directorIn);
+      card.appendChild(directorHeightHandle(n, card));
       const directorOut = outPortOf(n.id);
       directorOut.dataset.kind = 'media';
       directorOut.title = '输出成片：拖到空白处可新建视频输出节点';
       card.appendChild(directorOut);
+      const shotPorts = document.createElement('div');
+      shotPorts.className = 'director-shot-ports';
+      paintDirectorShotPorts(n, shotPorts);
+      card.appendChild(shotPorts);
     } else if (n.type === 'wf') {
       body.appendChild(n.generationMode === 'audio' ? buildOutBody(n) : buildWfBody(n, linkedInputs));
       const wfIn = makeTypedPort(n, 'in', 'any', linkedInputs.size > 0, '拖动可反向接线；点一下打开设置');
@@ -1126,6 +1128,45 @@
     window.addEventListener('pointerup', up);
   }
 
+  function directorHeightHandle(n, card) {
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'director-height-handle';
+    handle.setAttribute('aria-label', '调整导演台高度');
+    handle.title = '拖动调整高度';
+    const height = () => card.getBoundingClientRect().height / state.view.k;
+    const resize = (pixels) => {
+      card.style.minHeight = `${Math.max(0, Math.round(pixels))}px`;
+      scheduleLayout();
+    };
+    const save = () => {
+      n.h = Math.round(height());
+      card.style.minHeight = `${n.h}px`;
+      queueSave(); commit();
+    };
+    handle.onpointerdown = (event) => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+      handle.setPointerCapture(event.pointerId);
+      const start = height();
+      const origin = event.clientY;
+      const scale = state.view.k;
+      const previous = card.style.minHeight;
+      handle.onpointermove = (move) => resize(start + (move.clientY - origin) / scale);
+      handle.onlostpointercapture = () => { handle.onpointermove = null; };
+      handle.onpointerup = () => { if (card.style.minHeight !== previous) save(); };
+      handle.onpointercancel = () => { card.style.minHeight = previous; scheduleLayout(); };
+    };
+    handle.onkeydown = (event) => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      event.stopPropagation();
+      resize(height() + (event.key === 'ArrowDown' ? 16 : -16));
+      save();
+    };
+    return handle;
+  }
+
   function applyNodeSize(n, el0) {
     const el = el0 || nodesEl.querySelector(`.node[data-id="${CSS.escape(n.id)}"]`);
     if (!el) return;
@@ -1295,6 +1336,7 @@
     { id: 'zimage', name: 'Z-Image · 造相（含 Turbo）' },
     { id: 'ming', name: 'Ming-Image-0.2 · inclusionAI' },
     { id: 'ideogram', name: 'Ideogram 4.6' }, // https://ideogram.ai/favicon.svg
+    { id: 'moss', name: 'MOSS-Image · OpenMOSS' }, // https://github.com/OpenMOSS/MOSS-Image/blob/main/website/assets/logo.svg
   ];
   const WF_ICON_MAP = {};
   WF_ICONS.forEach((ic) => { WF_ICON_MAP[ic.id] = ic; });
@@ -9322,7 +9364,11 @@
       }
       paths.push(`<path class="link-hit" d="${d}" data-link="${l.id}" />`);
     });
-    if (linkTemp) paths.push(`<path class="temp" d="${linkPath(linkTemp.a, linkTemp.b)}" />`);
+    if (linkTemp) {
+      for (const from of linkTemp.origins || [linkTemp.a]) {
+        paths.push(`<path class="temp" d="${linkPath(from, linkTemp.b)}" />`);
+      }
+    }
     linksEl.innerHTML = `<defs>${defs.join('')}</defs>${paths.join('')}`;
     positionLinkDel();
   }
@@ -9393,7 +9439,8 @@
     if (!el) return null;
     const r = el.getBoundingClientRect();
     const y = r.top + r.height / 2;
-    const isSlot = key !== 'out' && key !== 'in';
+    const isShot = owner && owner.type === 'director' && isDirectorShotKey(key);
+    const isSlot = !isShot && key !== 'out' && key !== 'in';
     if (isSlot) {
       // 插槽端口在卡片内缩了一点，连线终点对齐到卡片左边缘，视觉上才是"边到边"
       const card = el.closest('.node-card');
@@ -9988,7 +10035,7 @@
     return null;
   }
 
-  function wfGrowSlot(node, kind) {
+  function wfGrowSlot(node, kind, reserved = new Set()) {
     if (kind !== 'image') return null;
     for (const grp of (node.autogrow || [])) {
       const base = `${node.id}.${grp.prefix}`;
@@ -9997,7 +10044,7 @@
       state.links
         .filter((l) => l.to === node.id && String(l.toKey).startsWith(base))
         .forEach((l) => taken.add(String(l.toKey).slice(base.length)));
-      const name = (grp.names || []).find((nm) => !taken.has(nm));
+      const name = (grp.names || []).find((nm) => !taken.has(nm) && !reserved.has(`${base}${nm}`));
       if (name) return wfGrowSlotOf(node, `${base}${name}`);
     }
     return null;
@@ -10035,6 +10082,11 @@
   function firstCompatiblePort(nodeId, kindWanted) {
     const node = getNode(nodeId);
     if (node && node.type === 'wf') return wfFreeSlot(node, kindWanted) ? 'in' : null;
+    // 导演台本体松手仍落到公共参考口；分镜口只有精确拖到圆点才生效
+    if (node && node.type === 'director') {
+      const common = portCache.get(`${nodeId}:in`);
+      return common && linkAllows(kindWanted, common.dataset.kind) ? 'in' : null;
+    }
     for (const [key, el] of portCache) {
       if (!key.startsWith(`${nodeId}:`)) continue;
       const k = key.slice(key.indexOf(':') + 1);
@@ -10066,17 +10118,33 @@
   // 抢走，菜单根本不弹（用户报的「拖出去自动吸住」）。所以：
   //   抓 = 视觉圆点 + 6px；松手 = 圆点周围 PORT_DROP_R。
   const PORT_DROP_R = 10;
+  const WIRE_MOVE_PICK_RADIUS = 28;
+  const WIRE_MOVE_SNAP_RADIUS = 36;
+  function nearestWireMovePort(ports, x, y, radius) {
+    let nearest = null;
+    for (const port of ports) {
+      const rect = port.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const distance = Math.hypot(x - rect.left - rect.width / 2, y - rect.top - rect.height / 2);
+      if (distance < radius) { nearest = port; radius = distance; }
+    }
+    return nearest;
+  }
+
   function portNear(el, x, y) {
     const r = el.getBoundingClientRect();
     return Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2)) <= PORT_DROP_R;
   }
   // 落点是否真的压在节点本体上（标题条 / 卡片 / 生成面板），而不是压在端口外扩的抓取区里。
   // 端口是 .node 的后代，所以只能按几何判，不能用 closest('.node')。
-  function pointInNodeBody(nodeEl, x, y) {
+  function pointInNodeHalf(nodeEl, x, y, side) {
     const parts = nodeEl.querySelectorAll('.node-card, .node-title, .gen-panel');
     for (const el of parts) {
       const r = el.getBoundingClientRect();
-      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+      const middle = (r.left + r.right) / 2;
+      const left = side === 'in' ? r.left : middle;
+      const right = side === 'in' ? middle : r.right;
+      if (x >= left && x <= right && y >= r.top && y <= r.bottom) return true;
     }
     return false;
   }
@@ -10153,7 +10221,7 @@
       // 判「本体」要看几何，不能只看 DOM 祖先：端口外面那圈 6px 的隐形抓取区
       // 仍然挂在 .node 里面，靠 closest('.node') 会把两个节点中间的缝也算成节点。
       const nodeEl = target && target.closest ? target.closest('.node') : null;
-      if (nodeEl && pointInNodeBody(nodeEl, e.clientX, e.clientY)) {
+      if (nodeEl && pointInNodeHalf(nodeEl, e.clientX, e.clientY, 'in')) {
         if (nodeEl.dataset.id === fromId) {
           flash('松手在别的节点上才能连线');
           finish();
@@ -10186,6 +10254,10 @@
     ev.preventDefault();
     const n = getNode(toId);
     const linked = state.links.filter((l) => l.to === toId && l.toKey === key);
+    if (ev.shiftKey && n && linked.length) {
+      startInputWireMove(ev, n, key, linked);
+      return;
+    }
     if (isMultiIn(n, key)) {
       // 一个口上挂着好几条线时，「拖走」没法表达摘哪一条，所以拖 = 再加一条；
       // 原地松手（没移动）= 把这一口的线全断开，撤销可回。
@@ -10198,6 +10270,164 @@
       return;
     }
     startReverseLink(ev, toId, key);
+  }
+
+  function planInputWireMove(links, target, key, port) {
+    if (!target || !port) return null;
+    const reserved = new Set(state.links.filter((link) => link.to === target.id).map((link) => link.toKey));
+    const changes = [];
+    for (const link of links) {
+      const source = getNode(link.from);
+      const kind = portCache.get(`${link.from}:out`)?.dataset.kind;
+      if (!source || source === target || !kind
+          || (source.type === 'director' && target.type !== 'video')
+          || (target.type === 'director' && source.type !== 'image')) return null;
+      if (target.type === 'wf') {
+        const slot = (target.slots || []).find((item) => item.kind === kind && !reserved.has(item.key))
+          || wfGrowSlot(target, kind, reserved);
+        if (!slot) return null;
+        reserved.add(slot.key);
+        changes.push({ link, key: slot.key });
+      } else {
+        if (!linkAllows(kind, port.dataset.kind)) return null;
+        const duplicate = state.links.some((item) => item.to === target.id && item.toKey === key && item.from === link.from)
+          || changes.some((change) => change.link.from === link.from);
+        if (!duplicate && !isMultiIn(target, key) && reserved.has(key)) return null;
+        reserved.add(key);
+        changes.push({ link, key, duplicate });
+      }
+    }
+    const targetShot = target.type === 'director' && target.director.shots.find((shot) => shot.id === directorShotIdOf(key));
+    if (isDirectorShotKey(key) && (!targetShot ||
+        (targetShot.refs?.length || 0) + changes.filter((change) => !change.duplicate).length > H3_DIRECTOR_MAX_REFS)) return null;
+    return changes;
+  }
+
+  function startInputWireMove(ev, source, sourceKey, links, onClick) {
+    const targetPorts = new Map();
+    for (const [id, port] of portCache) {
+      const [nodeId, key] = splitPort(id);
+      if (!port.classList.contains('in')) continue;
+      if (nodeId === source.id && key === sourceKey) continue;
+      if (!planInputWireMove(links, getNode(nodeId), key, port)) continue;
+      targetPorts.set(port, [nodeId, key]);
+      port.classList.add('drop-ok');
+    }
+    const origins = links.map((link) => portCenter(link.from, 'out')).filter(Boolean);
+    if (origins.length) linkTemp = { origins, b: screenToWorld(ev.clientX, ev.clientY) };
+    const findTarget = (x, y) => {
+      const element = document.elementFromPoint(x, y);
+      const row = element?.closest('.director-shot-port-item');
+      const rowPort = row?.querySelector('.port.in');
+      if (targetPorts.has(rowPort)) return rowPort;
+      const nearby = nearestWireMovePort(targetPorts.keys(), x, y, WIRE_MOVE_SNAP_RADIUS);
+      if (nearby) return nearby;
+      const node = element?.closest('.node');
+      if (!node || !pointInNodeHalf(node, x, y, 'in')) return null;
+      const defaultPort = portCache.get(`${node.dataset.id}:in`);
+      if (targetPorts.has(defaultPort)) return defaultPort;
+      const nodePorts = [...targetPorts.keys()].filter((port) => port.closest('.node') === node);
+      return nearestWireMovePort(nodePorts, x, y, Infinity);
+    };
+    drag = { mode: 'link-rev' };
+    stage.classList.add('linking', 'moving-input-wires');
+    const hint = document.getElementById('queueBadge');
+    const pendingHint = `正在移动 ${links.length} 条连线 · 靠近高亮输入口吸附`;
+    if (hint) {
+      hint.textContent = pendingHint;
+      hint.classList.remove('hidden');
+    }
+    renderLinks();
+    let moved = false;
+    const move = (event) => {
+      if (event.pointerId !== ev.pointerId || !linkTemp) return;
+      moved ||= Math.hypot(event.clientX - ev.clientX, event.clientY - ev.clientY) > 4;
+      if (!moved) return;
+      const port = findTarget(event.clientX, event.clientY);
+      const target = targetPorts.get(port);
+      targetPorts.forEach((_, item) => item.classList.toggle('wire-move-snapped', item === port));
+      stage.classList.toggle('wire-move-has-target', !!target);
+      if (hint) hint.textContent = target ? `已吸附 · 松开移动 ${links.length} 条连线` : pendingHint;
+      linkTemp.b = (target && portCenter(...target)) || screenToWorld(event.clientX, event.clientY);
+      scheduleLayout();
+    };
+    const finish = (event) => {
+      if (!event.__infisheetCancel && event.pointerId !== ev.pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      stage.classList.remove('linking', 'moving-input-wires', 'wire-move-has-target');
+      targetPorts.forEach((_, port) => port.classList.remove('drop-ok', 'wire-move-snapped'));
+      setLinkHint(false);
+      linkTemp = null;
+      drag = null;
+      renderLinks();
+      if (event.type !== 'pointerup' || event.__infisheetCancel) return;
+      if (!moved) { onClick?.(); return; }
+      const target = targetPorts.get(findTarget(event.clientX, event.clientY));
+      if (target) {
+        moveInputWires(source, links, getNode(target[0]), target[1], portCache.get(`${target[0]}:${target[1]}`));
+      } else {
+        flash('请拖到能接收整批连线的高亮输入口，原连线已保留');
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  }
+
+  function moveInputWires(source, links, target, targetKey, port) {
+    const changes = planInputWireMove(links, target, targetKey, port);
+    if (!changes || links.some((link) => !state.links.includes(link) || link.to !== source.id)) {
+      flash('目标无法接收整批连线，原连线已保留');
+      return;
+    }
+    const nodes = [...new Set([source, target])];
+    const busy = (node) => uploadingH3Refs.has(node) || wireUploadQueues.has(node) || ['running', 'queued'].includes(node.status);
+    if (nodes.some(busy)) { flash('节点忙碌中，请稍后再移动连线'); return; }
+    const findShot = (node, key) => node.director?.shots.find((shot) => shot.id === directorShotIdOf(key));
+    const targetShot = findShot(target, targetKey);
+    try {
+      const refs = new Map();
+      if (targetShot) {
+        for (const { link } of changes) {
+          const previous = findShot(source, link.toKey)?.refs?.find((ref) => ref.wire === link.id);
+          const image = getNode(link.from);
+          refs.set(link.id, previous || { fileName: image?.title || '参考图' });
+        }
+      }
+      dropDirectorShotWireRefs(links);
+      const duplicates = new Set(changes.filter((change) => change.duplicate).map((change) => change.link));
+      state.links = state.links.filter((link) => !duplicates.has(link));
+      duplicates.forEach((link) => state.linkSel.delete(link.id));
+      for (const { link, key, duplicate } of changes) {
+        if (duplicate) continue;
+        link.to = target.id;
+        link.toKey = key;
+        const upstream = getNode(link.from);
+        if ((upstream.type === 'wf' || upstream.type === 'director') && (target.type === 'out' || target.type === 'video')) {
+          target.artifacts = artifactsForNode(target, upstream.artifacts || []);
+          target.statusText = upstream.statusText || '';
+        }
+        if (targetShot) {
+          targetShot.refs ||= [];
+          const used = new Set(targetShot.refs.map((ref) => ref.index));
+          const index = Array.from({ length: H3_DIRECTOR_MAX_REFS }, (_, i) => i).find((i) => !used.has(i));
+          targetShot.refs.push({ ...refs.get(link.id), index, wire: link.id });
+        }
+      }
+      queueSave(); commit();
+      flash(`已切换 ${links.length} 条连线`);
+    } catch (error) {
+      flash(error.message);
+    } finally {
+      nodes.forEach((node) => {
+        if (node.type === 'out' || node.type === 'video') node.linked = state.links.some((link) => link.to === node.id);
+        rerenderNode(node.id);
+        refreshRefsFor(node.id);
+      });
+      renderLinks();
+    }
   }
 
   function markSourceTargets(kind) {
@@ -10257,7 +10487,7 @@
     // 正向拖线（输出口→节点）一直有这条兜底，反向没有，于是「往节点上拖」也像没反应。
     // 和正向一样按几何判本体：端口那圈外扩的抓取区不算「压在节点上」。
     const nodeEl = target && target.closest ? target.closest('.node') : null;
-    if (nodeEl && nodeEl.dataset.id !== ctx.toId && pointInNodeBody(nodeEl, ev.clientX, ev.clientY)) {
+    if (nodeEl && nodeEl.dataset.id !== ctx.toId && pointInNodeHalf(nodeEl, ev.clientX, ev.clientY, 'out')) {
       const src = getNode(nodeEl.dataset.id);
       if (src && src.type !== 'out') { addLink(src.id, ctx.toId, ctx.key); return; }
       flash('这个节点没有输出，接不上');
@@ -10288,6 +10518,10 @@
     if (ev.button !== 0) return;
     ev.preventDefault();
     ev.stopPropagation();
+    if (ev.shiftKey) {
+      const linked = state.links.filter((link) => link.to === n.id);
+      if (linked.length) { startInputWireMove(ev, n, 'in', linked); return; }
+    }
     const startX = ev.clientX, startY = ev.clientY;
     let moved = false;
     const move = (e) => {
@@ -10315,6 +10549,7 @@
     const want = new Set(ids);
     const gone = state.links.filter((l) => want.has(l.id));
     if (!gone.length) { ids.forEach((id) => state.linkSel.delete(id)); renderLinks(); return; }
+    dropDirectorShotWireRefs(gone);
     state.links = state.links.filter((l) => !want.has(l.id));
     gone.forEach((l) => state.linkSel.delete(l.id));
     // 受影响的终点重算一次（图片输出节点的「已连接」态、参考图缩略图）
@@ -10331,10 +10566,20 @@
     return [v.slice(0, i), v.slice(i + 1)];
   }
 
+  function isDirectorShotKey(key) {
+    return typeof key === 'string' && key.startsWith('shot:');
+  }
+
+  function directorShotIdOf(key) {
+    return isDirectorShotKey(key) ? key.slice(5) : '';
+  }
+
   // 哪些输入口能接多张：文本 / 图片 / 视频节点的 `in` 口可以同时接提示词和参考素材；
+  // 导演台的每个分镜参考口也能同时接多张图（上限在连接时校验）。
   // 工作流插槽和图片输出口仍然一对一（一个插槽只能有一个来源，多来源在提交图上无法表达）。
   function isMultiIn(n, key) {
-    return !!n && (n.type === 'image' || n.type === 'text' || n.type === 'video' || n.type === 'director') && key === 'in';
+    return !!n && ((n.type === 'director' && (key === 'in' || isDirectorShotKey(key)))
+      || (n.type === 'image' || n.type === 'text' || n.type === 'video') && key === 'in');
   }
 
   // 连线变了要立刻更新参考图缩略图：rerenderNode 在「用户正在这个节点里输入」时会跳过重建，
@@ -10348,15 +10593,31 @@
       refreshVideoPreview(n);
     }
     if (n.type === 'director') {
-      const refs = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"] .director-linked-refs`);
+      const nodeEl = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
+      const rail = nodeEl?.querySelector('.director-shot-ports');
+      if (rail) {
+        paintDirectorShotPorts(n, rail);
+        reindexNodePorts(id);   // 重建端口后必须刷新缓存，否则连线会算到旧元素上
+      }
+      const refs = nodeEl?.querySelector('.director-linked-refs');
       if (refs) {
         paintLongVideoRefs(n, refs);
-        refs.closest('form').querySelectorAll('[data-h3-shot-common]').forEach((container) => {
+        const form = refs.closest('form');
+        form.querySelectorAll('[data-h3-shot-common]').forEach((container) => {
           const shot = n.director.shots.find((item) => item.id === container.dataset.h3ShotCommon);
           if (shot) paintShotCommonRefs(n, shot, container);
         });
+        form.querySelectorAll('[data-h3-shot-local]').forEach((container) => {
+          const group = container.closest('[data-director-shot]');
+          const index = n.director.shots.findIndex((item) => item.id === group?.dataset.directorShot);
+          if (index >= 0) {
+            paintShotLocalRefs(n, n.director.shots[index], container, index,
+              () => { queueSave(); commit(); rerenderNode(id, true); });
+          }
+        });
         paintDirectorTimeline(n, refs.closest('.h3-director-timeline'));
       }
+      return;
     }
     const port = portCache.get(`${id}:in`);
     if (port) {
@@ -10381,6 +10642,24 @@
       flash('导演台参考图入口只接图片节点');
       return false;
     }
+    const srcNode = getNode(from);
+    let shot = null;
+    if (dst?.type === 'director' && isDirectorShotKey(key)) {
+      shot = dst.director.shots.find((item) => item.id === directorShotIdOf(key)) || null;
+      if (!shot) { flash('目标分镜已不存在'); return false; }
+      if (['running', 'queued'].includes(dst.status)) {
+        flash('导演台正在生成中，请稍后再连');
+        return false;
+      }
+      if (!srcNode?.dataURL) { flash('图片节点还没有图片'); return false; }
+      const refs = shot.refs || [];
+      const wired = new Set(refs.map((ref) => ref.wire).filter(Boolean));
+      const pending = state.links.filter((l) => l.to === to && l.toKey === key && !wired.has(l.id)).length;
+      if (refs.length + pending >= H3_DIRECTOR_MAX_REFS) {
+        flash(`分镜 ${dst.director.shots.indexOf(shot) + 1} 最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图`);
+        return false;
+      }
+    }
     if (dst && dst.type === 'wf') {
       const srcKind = a && a.kind;
       if (key === 'in') {
@@ -10403,7 +10682,8 @@
     } else {
       state.links = state.links.filter((l) => !(l.to === to && l.toKey === key));
     }
-    state.links.push({ id: uid('l'), from, to, toKey: key });
+    const link = { id: uid('l'), from, to, toKey: key };
+    state.links.push(link);
     const src = getNode(from);
     if (dst && dst.type === 'video') dst.linked = true;
     if (src && (src.type === 'wf' || src.type === 'director') && dst && (dst.type === 'out' || dst.type === 'video')) {
@@ -10416,10 +10696,31 @@
     refreshRefsFor(to);
     renderLinks();
     queueSave(); commit();
+    if (shot) {
+      // 分镜口连线 = 把这张图上传进该分镜的「本段参考图」；上传失败就撤掉这条线
+      queueWireShotUpload(dst, shot, srcNode, link.id).then((ok) => {
+        if (ok || !state.links.some((l) => l.id === link.id)) return;
+        if (getNode(to) !== dst) return;
+        removeLinkById(link.id);
+      });
+    }
     return true;
   }
 
+  // 连线被删时，把挂在它名下的分镜参考图一起摘掉（上传中自动失败的那条也会走这里）
+  function dropDirectorShotWireRefs(links) {
+    for (const link of links) {
+      if (!isDirectorShotKey(link.toKey)) continue;
+      const dst = getNode(link.to);
+      if (!dst || dst.type !== 'director') continue;
+      const shot = dst.director.shots.find((item) => item.id === directorShotIdOf(link.toKey));
+      if (shot?.refs?.length) shot.refs = shot.refs.filter((ref) => ref.wire !== link.id);
+    }
+  }
+
   function removeLink(toId, key) {
+    const gone = state.links.filter((l) => l.to === toId && l.toKey === key);
+    dropDirectorShotWireRefs(gone);
     state.links = state.links.filter((l) => !(l.to === toId && l.toKey === key));
     const dst = getNode(toId);
     if (dst && (dst.type === 'out' || dst.type === 'video')) dst.linked = false;
@@ -10457,6 +10758,8 @@
     state.groups = state.groups
       .map((g) => ({ ...g, nodeIds: g.nodeIds.filter((x) => x !== id) }))
       .filter((g) => g.nodeIds.length > 0);
+    const removedLinks = state.links.filter((link) => link.from === id || link.to === id);
+    dropDirectorShotWireRefs(removedLinks);
     state.nodes = state.nodes.filter((n) => n.id !== id);
     state.links = state.links.filter((l) => l.from !== id && l.to !== id);
     const el = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
@@ -10475,6 +10778,12 @@
     r2v: 'r2v — 参考主体生视频(Reference to Video)',
     t2v: 't2v — 文生视频(Text to Video)',
   };
+
+  function shotRefForGraph(ref) {
+    const copy = { ...ref };
+    delete copy.wire;
+    return copy;
+  }
 
   function newDirectorShot() {
     return { id: uid('shot'), prompt: '', seconds: 10, refs: [] };
@@ -10500,7 +10809,8 @@
     let totalFrames = 0;
     const segments = director.shots.map((shot) => {
       const frameCount = Math.ceil((Math.round(shot.seconds * frameRate) - 5) / 17) * 17 + 5;
-      const refs = director.task === 'r2v' ? (shot.refs || []).map((ref, index) => ({ ...ref, index })) : [];
+      // wire 只是画布连线的回指标记（删线时要连带清理参考图），不送进 ComfyUI
+      const refs = director.task === 'r2v' ? (shot.refs || []).map((ref, index) => ({ ...shotRefForGraph(ref), index })) : [];
       const segment = {
         id: shot.id, start: totalFrames, length: frameCount, frameCount,
         durationSec: shot.seconds, prompt: shot.prompt.trim(), refs, refImageSize: 'match',
@@ -10571,6 +10881,7 @@
       delete segment.seconds;
       delete segment.excludedCommonRefs;
       delete segment.imageMentions;
+      if (Array.isArray(segment.refs)) segment.refs = segment.refs.map(shotRefForGraph);
       start += frameCount;
       return segment;
     });
@@ -10599,10 +10910,15 @@
       director.continuity = timeline ? !!timeline.output?.continuityEnabled : true;
       director.overlap = timeline?.output?.continuityOverlapFrames || 22;
     }
+    director.shots.forEach((shot) => {
+      shot.seconds = Math.min(4166, Math.max(1, Math.round(shot.seconds)));
+    });
     return director;
   }
 
   const uploadingH3Refs = new WeakSet();
+  // 分镜口的连线上传串行排队：一次拖多张选中图片时不能互相把对方挡掉
+  const wireUploadQueues = new WeakMap();
 
   function longVideoCommonRefs(n) {
     const linked = directorLinkedImages(n);
@@ -10636,7 +10952,7 @@
   }
 
   function shotRefKey(ref) {
-    return 'local:' + (ref.imageFile || ref.fileName || ref.index);
+    return 'local:' + (ref.imageFile || ref.wire || ref.fileName || ref.index);
   }
 
   let closeDirectorPromptEditor = null;
@@ -10698,8 +11014,9 @@
       const query = match[1].toLowerCase();
       const refs = (shot.refs || []).map((ref) => ({
         key: shotRefKey(ref), name: ref.fileName || ref.imageFile?.split('/').pop() || '本段图片',
+        url: shotImageURL(ref),
       })).concat(longVideoCommonRefs(n).filter((ref) => ref.url && usesCommonRef(shot, ref.key)));
-      const items = refs.filter((ref) => ref.name.toLowerCase().includes(query)).map(({ key, name }) => [
+      const items = refs.filter((ref) => ref.name.toLowerCase().includes(query)).map(({ key, name, url }) => [
         name,
         () => {
           const mentions = shot.imageMentions = Object.assign(Object.create(null), shot.imageMentions);
@@ -10712,6 +11029,8 @@
           prompt.focus();
           queueSave(); commit();
         },
+        '',
+        url ? `<img class="pm-thumb" src="${esc(url)}" alt="">` : '',
       ]);
       if (popAnchor === prompt) closePopMenu();
       openPopMenu(prompt, items.length ? items : [['没有匹配的参考图', null, '', '', undefined, true]], '引用参考图');
@@ -10724,6 +11043,10 @@
 
   function shotImageURL(ref) {
     if (ref.imageB64) return ref.imageB64.startsWith('data:') ? ref.imageB64 : `data:image/png;base64,${ref.imageB64}`;
+    if (ref.wire && !ref.imageFile) {
+      const link = state.links.find((item) => item.id === ref.wire);
+      return link ? getNode(link.from)?.dataURL || '' : '';
+    }
     const path = String(ref.imageFile || ref.fileName || '').replace(/\\/g, '/').split('/');
     const filename = path.pop();
     return filename ? artifactURL({ filename, subfolder: path.join('/') || ref.subfolder, type: ref.type || 'input' }) : '';
@@ -10759,11 +11082,37 @@
     }
   }
 
-  async function uploadH3ShotImages(n, shot, sources) {
-    if (!sources.length || uploadingH3Refs.has(n) || ['running', 'queued'].includes(n.status)) return;
+  async function uploadDirectorReference(source, isCurrent = () => true) {
+    let image = source;
+    let name = source.name;
+    if (!(source instanceof File)) {
+      const response = await fetch(source.dataURL);
+      if (!response.ok) throw new Error('无法读取画布图片');
+      image = await response.blob();
+      const ext = image.type.split('/')[1]?.split('+')[0] || 'png';
+      name = source.filename || `${source.title || '参考图'}.${ext}`;
+    }
+    if (!image.type.startsWith('image/')) throw new Error('请选择图片文件');
+    if (!isCurrent()) return null;
+    const body = new FormData();
+    body.append('image', image, name);
+    const uploaded = await api('/api/upload', { method: 'POST', body });
+    if (!isCurrent()) return null;
+    if (!uploaded.ok || !uploaded.image) throw new Error(uploaded.error || '上传失败');
+    return {
+      imageFile: [uploaded.subfolder, uploaded.image].filter(Boolean).join('/'),
+      fileName: name, type: uploaded.type || 'input', subfolder: uploaded.subfolder || '',
+    };
+  }
+
+  async function uploadH3ShotImages(n, shot, sources, options = {}) {
+    if (!sources.length || uploadingH3Refs.has(n) || ['running', 'queued'].includes(n.status)) return false;
     uploadingH3Refs.add(n);
     const current = () => getNode(n.id) === n && n.director.shots.includes(shot);
+    const wire = options.wire || '';
+    const wireAlive = () => !wire || state.links.some((link) => link.id === wire);
     let failure = '';
+    let success = false;
     rerenderNode(n.id, true);
     try {
       shot.refs ||= [];
@@ -10771,29 +11120,17 @@
         throw new Error(`每个分镜最多使用 ${H3_DIRECTOR_MAX_REFS} 张参考图`);
       }
       for (const source of sources) {
-        let image = source;
-        let name = source.name;
-        if (!(source instanceof File)) {
-          const response = await fetch(source.dataURL);
-          if (!response.ok) throw new Error('无法读取画布图片');
-          image = await response.blob();
-          const ext = image.type.split('/')[1]?.split('+')[0] || 'png';
-          name = source.filename || `${source.title || '参考图'}.${ext}`;
-        }
-        if (!image.type.startsWith('image/')) throw new Error('请选择图片文件');
-        if (!current()) return;
-        const body = new FormData();
-        body.append('image', image, name);
-        const uploaded = await api('/api/upload', { method: 'POST', body });
-        if (!current()) return;
-        if (!uploaded.ok || !uploaded.image) throw new Error(uploaded.error || '上传失败');
+        if (!current() || !wireAlive()) return false;
+        const ref = await uploadDirectorReference(source, () => current() && wireAlive());
+        if (!ref || !current() || !wireAlive()) return false;
         const used = new Set(shot.refs.map((ref) => ref.index));
         const index = Array.from({ length: H3_DIRECTOR_MAX_REFS }, (_, i) => i).find((i) => !used.has(i));
         shot.refs.push({
-          index, imageFile: [uploaded.subfolder, uploaded.image].filter(Boolean).join('/'),
-          fileName: name, type: uploaded.type || 'input', subfolder: uploaded.subfolder || '',
+          ...ref, index,
+          ...(wire ? { wire } : {}),
         });
       }
+      success = true;
     } catch (err) {
       failure = err.message;
     } finally {
@@ -10803,6 +11140,95 @@
         if (failure) flash(failure);
       }
     }
+    return success;
+  }
+
+  function paintShotLocalRefs(n, shot, local, i, redraw) {
+    local.replaceChildren();
+    for (const [index, ref] of (shot.refs || []).entries()) {
+      const name = ref.fileName || ref.imageFile?.split('/').pop() || `参考图 ${index + 1}`;
+      const tile = h3ReferenceTile(shotImageURL(ref), name, index);
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'h3-ref-remove';
+      clear.textContent = '×';
+      clear.setAttribute('aria-label', `移除分镜 ${i + 1} 参考图 ${name}`);
+      clear.onclick = () => {
+        shot.refs.splice(index, 1);
+        if (ref.wire) {
+          state.links = state.links.filter((link) => link.id !== ref.wire);
+          state.linkSel.delete(ref.wire);
+        }
+        redraw();
+      };
+      tile.appendChild(clear);
+      local.appendChild(tile);
+    }
+    local.hidden = !local.childElementCount;
+  }
+
+  // 导演卡片左侧的「分镜参考口」：每个分镜一个独立输入口，拖图片节点到对应圆点只加进该分镜
+  function queueWireShotUpload(n, shot, image, linkId) {
+    const prev = wireUploadQueues.get(n) || Promise.resolve();
+    const next = prev.then(() => {
+      if (getNode(n.id) !== n || !state.links.some((link) => link.id === linkId)) return true;
+      return uploadH3ShotImages(n, shot, [image], { wire: linkId });
+    }).finally(() => {
+      if (wireUploadQueues.get(n) === next) wireUploadQueues.delete(n);
+    });
+    wireUploadQueues.set(n, next);
+    return next;
+  }
+
+  function paintDirectorShotPorts(n, container) {
+    container.replaceChildren();
+    const common = document.createElement('div');
+    common.className = 'director-shot-port-item director-common-port-item';
+    const commonLabel = document.createElement('span');
+    commonLabel.textContent = '公共参考图';
+    const bindLabelDrag = (label, key) => {
+      label.onpointerdown = (ev) => {
+        if (!ev.shiftKey || ev.button !== 0) return;
+        if (!state.links.some((link) => link.to === n.id && link.toKey === key)) return;
+        ev.stopPropagation();
+        startPortDrag(ev, n.id, key);
+      };
+    };
+    bindLabelDrag(commonLabel, 'in');
+    const commonPort = makeTypedPort(n, 'in', 'image',
+      state.links.some((link) => link.to === n.id && link.toKey === 'in'),
+      '连接图片节点，作为所有分镜共用的参考图');
+    commonPort.onpointerdown = (ev) => { ev.stopPropagation(); startPortDrag(ev, n.id, 'in'); };
+    common.append(commonLabel, commonPort);
+    container.appendChild(common);
+    if (!n.director?.shots) return;
+    n.director.shots.forEach((shot, index) => {
+      const key = `shot:${shot.id}`;
+      const wires = state.links.filter((link) => link.to === n.id && link.toKey === key);
+      const item = document.createElement('div');
+      item.className = 'director-shot-port-item';
+      const label = document.createElement('span');
+      label.textContent = `分镜 ${index + 1}`;
+      label.title = `查看分镜 ${index + 1}`;
+      bindLabelDrag(label, key);
+      label.onclick = (ev) => {
+        ev.stopPropagation();
+        if (ev.shiftKey) return;
+        const panel = nodesEl.querySelector(`[data-id="${CSS.escape(n.id)}"] .h3-director-timeline`);
+        if (panel) selectDirectorShot(n, panel, shot.id);
+      };
+      const port = document.createElement('div');
+      port.className = `port in${wires.length ? ' linked' : ''}`;
+      port.dataset.port = `${n.id}:${key}`;
+      port.dataset.kind = 'image';
+      port.title = wires.length
+        ? `分镜 ${index + 1} 参考口 · 已连 ${wires.length} 张，点击断开`
+        : `分镜 ${index + 1} 独享参考口：把图片节点拖到这里（只作用于本段）`;
+      port.setAttribute('aria-label', port.title);
+      port.onpointerdown = (ev) => { ev.stopPropagation(); startPortDrag(ev, n.id, key); };
+      item.append(label, port);
+      container.appendChild(item);
+    });
   }
 
   function paintLongVideoRefs(n, container) {
@@ -10857,6 +11283,9 @@
     const index = shots.findIndex((shot) => shot.id === id);
     if (index < 0 || ['running', 'queued'].includes(n.status) || uploadingH3Refs.has(n)) return;
     if (shots.length === 1) { flash('至少保留一个分镜'); return; }
+    const removedLinks = state.links.filter((link) => link.to === n.id && link.toKey === `shot:${id}`);
+    removedLinks.forEach((link) => state.linkSel.delete(link.id));
+    state.links = state.links.filter((link) => !(link.to === n.id && link.toKey === `shot:${id}`));
     shots.splice(index, 1);
     n.h3OpenShot = shots[Math.min(index, shots.length - 1)].id;
     closePopMenu();
@@ -10868,31 +11297,163 @@
     queueSave(); commit();
   }
 
+  function bindDirectorSegmentDrag(n, segment, track, index, frames, fps) {
+    segment.onpointerdown = (event) => {
+      if (event.button !== 0 || segment.matches(':disabled')) return;
+      const resize = !!event.target.closest('.director-segment-trim');
+      const origin = event.clientX;
+      const width = track.getBoundingClientRect().width;
+      if (!width) return;
+      const centers = [...track.children].map((child) => {
+        const rect = child.getBoundingClientRect();
+        return rect.left + rect.width / 2;
+      });
+      const total = frames.reduce((sum, count) => sum + count, 0);
+      const originalColumns = track.style.gridTemplateColumns;
+      const originalLabel = segment.querySelector('strong').textContent;
+      let target = index;
+      const originalSeconds = n.director.shots[index].seconds;
+      let seconds = originalSeconds;
+      let moved = false;
+      let dragPreview;
+      const segmentBounds = segment.getBoundingClientRect();
+      segment.setPointerCapture(event.pointerId);
+      segment.onpointermove = (move) => {
+        if (move.pointerId !== event.pointerId) return;
+        const delta = move.clientX - origin;
+        if (!moved && Math.abs(delta) < 4) return;
+        moved = true;
+        if (resize) {
+          seconds = Math.min(4166, Math.max(1, Math.round(originalSeconds + delta * total / width / fps)));
+          const length = Math.max(5, Math.ceil((Math.round(seconds * fps) - 5) / 17) * 17 + 5);
+          track.style.gridTemplateColumns = frames.map((count, i) => `minmax(0, ${i === index ? seconds * fps : count}fr)`).join(' ');
+          segment.querySelector('strong').textContent = `${seconds} 秒 · ${length} 帧`;
+          return;
+        }
+        if (!dragPreview) {
+          dragPreview = segment.cloneNode(true);
+          dragPreview.classList.add('director-segment-drag-preview');
+          dragPreview.setAttribute('aria-hidden', 'true');
+          dragPreview.inert = true;
+          Object.assign(dragPreview.style, {
+            left: `${segmentBounds.left}px`,
+            top: `${segmentBounds.top}px`,
+            width: `${segmentBounds.width}px`,
+            height: `${segmentBounds.height}px`,
+          });
+          document.body.appendChild(dragPreview);
+          segment.classList.add('director-segment-drag-source');
+        }
+        dragPreview.style.transform = `translateX(${delta}px)`;
+        const center = centers[index] + delta;
+        target = centers.filter((position, i) => i !== index && position < center).length;
+        [...track.children].forEach((child, i) => {
+          child.classList.toggle('director-drop-before', i === target && target < index);
+          child.classList.toggle('director-drop-after', i === target && target > index);
+        });
+      };
+      const finish = (end) => {
+        if (end.pointerId !== event.pointerId) return;
+        segment.onpointermove = segment.onpointerup = segment.onpointercancel = segment.onlostpointercapture = null;
+        dragPreview?.remove();
+        segment.classList.remove('director-segment-drag-source');
+        track.style.gridTemplateColumns = originalColumns;
+        segment.querySelector('strong').textContent = originalLabel;
+        [...track.children].forEach((child) => child.classList.remove('director-drop-before', 'director-drop-after'));
+        if (end.type !== 'pointerup' || !moved) return;
+        if (target === index && seconds === originalSeconds) return;
+        const shots = n.director.shots;
+        const shot = shots[index];
+        if (shot?.id !== segment.dataset.shotId) return;
+        if (resize) shot.seconds = seconds;
+        else shots.splice(target, 0, shots.splice(index, 1)[0]);
+        n.h3OpenShot = shot.id;
+        queueSave(); commit();
+        rerenderNode(n.id, true);
+      };
+      segment.onpointerup = segment.onpointercancel = segment.onlostpointercapture = finish;
+    };
+  }
+
+  const directorGuideFrames = new WeakMap();
+
   function paintDirectorTimeline(n, panel) {
     const timeline = panel.querySelector('.director-timeline');
     const ruler = timeline.querySelector('.director-ruler');
     const track = timeline.querySelector('.director-track');
     const shots = n.director.shots;
     const fps = n.director.outputSettings?.fps || n.director.native?.frame_rate || 24;
-    const frames = shots.map((shot) => Math.max(5, Math.ceil((Math.round(shot.seconds * fps) - 5) / 17) * 17 + 5));
-    const total = frames.reduce((sum, count) => sum + count, 0);
+    const duration = shots.reduce((sum, shot) => sum + shot.seconds, 0);
+    const frames = shots.map((shot) => shot.seconds * fps);
+    const total = duration * fps;
+    const generationFrames = frames.map((count) => Math.max(5, Math.ceil((Math.round(count) - 5) / 17) * 17 + 5));
+    const totalGenerationFrames = generationFrames.reduce((sum, count) => sum + count, 0);
     const format = (count) => `${Number((count / fps).toFixed(2))} 秒`;
+    const guide = ruler.parentElement;
+    const tooltip = guide.querySelector('.director-guide-tooltip');
+    let guideFrame = directorGuideFrames.get(n) ?? 0;
+    const setGuide = (frame) => {
+      guideFrame = Math.max(0, Math.min(total, frame));
+      directorGuideFrames.set(n, guideFrame);
+      guide.style.setProperty('--director-guide', `${total ? guideFrame / total * 100 : 0}%`);
+      ruler.setAttribute('aria-valuenow', guideFrame);
+      ruler.setAttribute('aria-valuetext', format(guideFrame));
+    };
+    ruler.setAttribute('aria-valuemax', total);
+    setGuide(guideFrame);
+    const positionGuide = (event) => {
+      const bounds = ruler.getBoundingClientRect();
+      if (!bounds.width) return;
+      const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+      const frame = fraction * total;
+      if (ruler.hasPointerCapture(event.pointerId)) setGuide(frame);
+      tooltip.textContent = format(frame);
+      guide.style.setProperty('--director-guide-hover', `${fraction * 100}%`);
+    };
+    ruler.onpointerdown = (event) => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      ruler.setPointerCapture(event.pointerId);
+      guide.classList.add('is-dragging');
+      positionGuide(event);
+    };
+    ruler.onpointerenter = ruler.onpointermove = positionGuide;
+    ruler.onlostpointercapture = () => guide.classList.remove('is-dragging');
+    ruler.onkeydown = (event) => {
+      const positions = { ArrowLeft: Math.ceil(guideFrame) - 1, ArrowRight: Math.floor(guideFrame) + 1, Home: 0, End: total };
+      if (!Object.hasOwn(positions, event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setGuide(positions[event.key]);
+    };
+    timeline.querySelector('.director-timeline-duration').textContent = `${duration} 秒 · 生成用帧数 ${totalGenerationFrames}`;
     ruler.replaceChildren();
     track.replaceChildren();
-    for (let i = 0; i <= 5; i++) {
-      const tick = document.createElement('span');
-      tick.textContent = format(total * i / 5);
-      ruler.appendChild(tick);
+    track.style.gridTemplateColumns = frames.map((count) => `minmax(0, ${count}fr)`).join(' ');
+    if (total > 0) {
+      const magnitude = 10 ** Math.max(0, Math.floor(Math.log10(duration / 6)));
+      const majorStep = [1, 2, 5, 10].map((step) => step * magnitude).find((step) => step >= duration / 6);
+      const minorStep = Math.max(1, majorStep / (majorStep % 5 === 0 ? 5 : 2));
+      for (let seconds = 0; seconds <= duration; seconds += minorStep) {
+        const tick = document.createElement('span');
+        const major = seconds % majorStep === 0;
+        tick.className = major ? 'director-ruler-major' : 'director-ruler-minor';
+        tick.style.insetInlineStart = `${seconds / duration * 100}%`;
+        if (major && seconds < duration * 0.95) tick.textContent = format(seconds * fps);
+        ruler.appendChild(tick);
+      }
     }
     const common = longVideoCommonRefs(n);
     let start = 0;
+    let generatedEnd = 0;
     shots.forEach((shot, index) => {
       const segment = document.createElement('button');
       segment.type = 'button';
       segment.className = 'director-track-segment';
-      segment.style.flexGrow = frames[index];
       segment.dataset.shotId = shot.id;
-      const title = `分镜 ${index + 1} · ${format(start)} – ${format(start + frames[index])}`;
+      const generatedStart = generatedEnd + 1;
+      generatedEnd += generationFrames[index];
+      const name = `分镜 ${index + 1} · ${generatedStart}~${generatedEnd} 帧`;
+      const title = `${name} · ${format(start)} – ${format(start + frames[index])}`;
       segment.title = title;
       segment.setAttribute('aria-label', title);
       segment.setAttribute('aria-pressed', String(shot.id === n.h3OpenShot));
@@ -10906,10 +11467,15 @@
         segment.appendChild(thumb);
       }
       const label = document.createElement('strong');
-      label.textContent = `分镜 ${index + 1}`;
+      label.textContent = name;
       const preview = document.createElement('span');
       preview.textContent = shot.prompt.trim();
-      segment.append(label, preview);
+      const trim = document.createElement('i');
+      trim.className = 'director-segment-trim';
+      trim.title = '拖动调整时长';
+      trim.setAttribute('aria-hidden', 'true');
+      segment.append(label, preview, trim);
+      bindDirectorSegmentDrag(n, segment, track, index, frames, fps);
       segment.onclick = () => selectDirectorShot(n, panel, shot.id);
       segment.onkeydown = (ev) => {
         if (ev.key !== 'Delete' && ev.key !== 'Backspace') return;
@@ -11022,14 +11588,25 @@
     const d = initDirectorTimeline(n);
     const panel = document.createElement('div');
     panel.className = 'h3-director-timeline';
-    panel.onpointerdown = (ev) => ev.stopPropagation();
+    panel.onpointerdown = (ev) => {
+      if (ev.target.closest('button, input, select, textarea, label, .director-ruler, .h3-video-ref')) {
+        ev.stopPropagation();
+      }
+    };
     panel.innerHTML = `
       <form>
         <fieldset>
           <div class="director-scroll-content">
             <section class="director-timeline" aria-label="分镜时间线">
-              <div class="director-ruler" aria-hidden="true"></div>
-              <div class="director-track"></div>
+              <div class="director-timeline-actions">
+                <div class="director-timeline-duration"></div>
+                <button type="button" data-add>${icon('plus')}<span>新增分镜</span></button>
+              </div>
+              <div class="director-time-guide">
+                <div class="director-ruler" role="slider" tabindex="0" aria-label="时间基线" aria-valuemin="0"></div>
+                <div class="director-track"></div>
+                <span class="director-guide-tooltip" aria-hidden="true"></span>
+              </div>
             </section>
             <strong>公共参考图</strong>
             <div class="h3-video-refbar">
@@ -11048,7 +11625,6 @@
             <button type="button" data-director-aspect aria-label="画幅和分辨率"></button>
             <label>帧率 <input name="outputFps" type="number" min="1" max="240" step="0.01" required></label>
             <label>声音 <select name="outputAudio"><option value="generate">生成声音</option><option value="source">使用原声</option><option value="mute">静音</option></select></label>
-            <button type="button" data-add>＋ 分镜</button>
             <button type="submit" class="director-run" title="生成长视频" aria-label="生成长视频">${icon('arrowUp')}</button>
           </div>
         </fieldset>
@@ -11095,10 +11671,6 @@
     overlap.disabled = !d.continuity;
     overlap.onchange = () => { d.overlap = Number(overlap.value); save(); };
     const shots = panel.querySelector('.h3-video-shots');
-    const scrollContent = panel.querySelector('.director-scroll-content');
-    scrollContent.addEventListener('wheel', (ev) => {
-      if (scrollContent.scrollHeight > scrollContent.clientHeight) ev.stopPropagation();
-    }, { passive: true });
     const openShot = d.shots.some((shot) => shot.id === n.h3OpenShot) ? n.h3OpenShot : d.shots[0]?.id;
     n.h3OpenShot = openShot;
     d.shots.forEach((shot, i) => {
@@ -11111,7 +11683,7 @@
           <button type="button" data-expand-shot title="放大提示词" aria-label="放大分镜 ${i + 1} 提示词">${icon('expand')}</button>
         </div>
         <div class="director-controls">
-          <label>时长（秒） <input type="number" min="1" max="4166" step="0.1" required></label>
+          <label>时长（秒） <input type="number" min="1" max="4166" step="1" required></label>
           ${i > 0 ? '<label><input type="checkbox"> 接上段</label>' : ''}
           <button type="button" data-delete-shot>删除</button>
         </div>
@@ -11147,19 +11719,7 @@
       const common = group.querySelector('[data-h3-shot-common]');
       common.dataset.h3ShotCommon = shot.id;
       paintShotCommonRefs(n, shot, common);
-      for (const [index, ref] of (shot.refs || []).entries()) {
-        const name = ref.fileName || ref.imageFile?.split('/').pop() || `参考图 ${index + 1}`;
-        const tile = h3ReferenceTile(shotImageURL(ref), name, index);
-        const clear = document.createElement('button');
-        clear.type = 'button';
-        clear.className = 'h3-ref-remove';
-        clear.textContent = '×';
-        clear.setAttribute('aria-label', `移除分镜 ${i + 1} 参考图 ${name}`);
-        clear.onclick = () => { shot.refs.splice(index, 1); redraw(); };
-        tile.appendChild(clear);
-        local.appendChild(tile);
-      }
-      local.hidden = !local.childElementCount;
+      paintShotLocalRefs(n, shot, local, i, redraw);
       group.querySelector('[data-shot-upload]').onclick = () => {
         const picker = document.createElement('input');
         picker.type = 'file';
@@ -11279,7 +11839,22 @@
         }
         const segmentTask = String(segment.taskType || taskKey).split(' ')[0];
         if (!['r2v', 't2v', 'mixed'].includes(segmentTask)) continue;
-        const refs = (segment.refs || []).filter((ref) => ref.imageFile || ref.imageB64);
+        const refs = [];
+        const slots = new Map();
+        for (const ref of shot?.refs || []) {
+          let resolved = shotRefForGraph(ref);
+          if (ref.wire && !ref.imageFile && !ref.imageB64) {
+            const link = state.links.find((item) => item.id === ref.wire);
+            const image = link && getNode(link.from);
+            if (!image?.dataURL) throw new Error(`分镜 ${i + 1} 的图片节点「${ref.fileName}」还没有图片`);
+            const uploaded = await uploadDirectorReference(image, () => !canceled());
+            if (!uploaded || canceled()) return;
+            resolved = { ...resolved, ...uploaded };
+          }
+          if (!resolved.imageFile && !resolved.imageB64) continue;
+          refs.push(resolved);
+          slots.set(shotRefKey(ref), Number(ref.index));
+        }
         const selected = [...linkedRefs].filter(([key]) => usesCommonRef(shot || {}, key));
         const occupied = new Set([...globalRefs, ...refs].map((ref) => Number(ref.index)));
         const free = Array.from({ length: H3_DIRECTOR_MAX_REFS }, (_, index) => index).filter((index) => !occupied.has(index));
@@ -11288,7 +11863,6 @@
         }
         segment.refs = [...refs, ...selected.map(([, ref], index) => ({ ...ref, index: free[index] }))];
         if (shot?.imageMentions) {
-          const slots = new Map(refs.map((ref) => [shotRefKey(ref), Number(ref.index)]));
           selected.forEach(([key], index) => slots.set(key, free[index]));
           segment.prompt = segment.prompt.replace(/@\[([^\]\n]+)\]/g, (token, label) => {
             const key = shot.imageMentions[label];
@@ -12923,7 +13497,7 @@
       }
       if (node.type === 'director') {
         node.w = DIRECTOR_DEFAULT_WIDTH;
-        node.h = DIRECTOR_DEFAULT_HEIGHT;
+        if (!(node.h > 0)) node.h = DIRECTOR_DEFAULT_HEIGHT;
       }
       if ((node.type === 'image' || node.type === 'video') && data.mediaDisplayScale !== MEDIA_NODE_SCALE) {
         const factor = MEDIA_NODE_SCALE / (Number(data.mediaDisplayScale) || 1);
@@ -12950,6 +13524,8 @@
       if (dst.type === 'image' && (l.toKey === 'prompt' || l.toKey === 'ref' || l.toKey === 'in')) {
         return { ...l, toKey: 'in' };   // 图片节点统一成一个 any 输入口
       }
+      if (dst.type === 'director' && isDirectorShotKey(l.toKey)
+        && !(dst.director?.shots || []).some((shot) => shot.id === directorShotIdOf(l.toKey))) return null;
       if (dst.type === 'wf') {
         const slot = (dst.slots || []).find((s) => s.key === l.toKey);
         if (slot && slot.kind !== 'text' && slot.kind !== 'image') return null;   // 数值类插槽不再有端口
@@ -13596,6 +14172,54 @@
   }
 
   stage.addEventListener('pointerdown', onTouchDown, { capture: true, passive: false });
+  stage.addEventListener('pointerdown', (event) => {
+    if (!event.shiftKey || event.button !== 0 || drag
+        || event.target.closest('.port, .node-title, .director-shot-port-item, input, textarea, select, button, [contenteditable]')) return;
+    const ports = new Set();
+    for (const link of state.links) {
+      const node = getNode(link.to);
+      const key = node?.type === 'wf' ? 'in' : link.toKey;
+      const port = portCache.get(`${link.to}:${key}`);
+      if (port?.classList.contains('in')) ports.add(port);
+    }
+    const x = event.clientX;
+    const y = event.clientY;
+    const nodeEl = event.target.closest('.node');
+    if (nodeEl && pointInNodeHalf(nodeEl, x, y, 'out') && portCache.has(`${nodeEl.dataset.id}:out`)) {
+      const clear = (end) => {
+        if (end && !end.__infisheetCancel && end.pointerId !== event.pointerId) return;
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', clear);
+        window.removeEventListener('pointercancel', clear);
+        if (end?.type === 'pointerup' && !end.__infisheetCancel) toggleSelect(nodeEl.dataset.id);
+      };
+      const move = (pointer) => {
+        if (pointer.pointerId !== event.pointerId || Math.hypot(pointer.clientX - x, pointer.clientY - y) <= 4) return;
+        clear();
+        startLink(pointer, nodeEl.dataset.id);
+      };
+      event.preventDefault();
+      event.stopPropagation();
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', clear);
+      window.addEventListener('pointercancel', clear);
+      return;
+    }
+    let port = nearestWireMovePort(ports, x, y, WIRE_MOVE_PICK_RADIUS);
+    if (!port && nodeEl && pointInNodeHalf(nodeEl, x, y, 'in')) {
+      const defaultPort = portCache.get(`${nodeEl.dataset.id}:in`);
+      const nodePorts = [...ports].filter((item) => item.closest('.node') === nodeEl);
+      port = ports.has(defaultPort) ? defaultPort : nearestWireMovePort(nodePorts, x, y, Infinity);
+    }
+    if (!port) return;
+    const [nodeId, key] = splitPort(port.dataset.port);
+    const node = getNode(nodeId);
+    if (!node) return;
+    const linked = state.links.filter((link) => link.to === nodeId && (node.type === 'wf' || link.toKey === key));
+    event.preventDefault();
+    event.stopPropagation();
+    startInputWireMove(event, node, key, linked, nodeEl ? () => toggleSelect(nodeEl.dataset.id) : undefined);
+  }, { capture: true });
   window.addEventListener('pointermove', onTouchMove, { capture: true, passive: false });
   window.addEventListener('pointerup', onTouchUp, { capture: true });
   window.addEventListener('pointercancel', onTouchUp, { capture: true });
@@ -14935,7 +15559,7 @@
     if (!dst) return;
     const items = [];
     if (dst.type === 'director') {
-      flash('在导演台的公共参考图或本段参考图区加载图片');
+      flash(isDirectorShotKey(key) ? '把图片节点的输出口拖到这个分镜参考口' : '在导演台的公共参考图或本段参考图区加载图片');
       return;
     }
     if (dst.type === 'image' || dst.type === 'wf') {
