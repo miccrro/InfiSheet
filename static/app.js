@@ -419,7 +419,7 @@
   }
 
   function nodeWidth(n) {
-    if (n?.type === 'image' && !n.dataURL) return DEFAULT_NODE_WIDTH;
+    if (n?.generationMode === 'audio' || (n?.type === 'image' && !n.dataURL)) return DEFAULT_NODE_WIDTH;
     if (n && ((n.type === 'image' && !n.plain) || n.type === 'video' || n.generationMode === 'text')) {
       return n.w || DEFAULT_NODE_WIDTH;
     }
@@ -444,6 +444,9 @@
   function buildNode(n) {
     const el = document.createElement('div');
     el.className = `node ${n.type}`;
+    if (n.generationMode === 'audio') {
+      el.classList.add('music-node');
+    }
     el.dataset.id = n.id;
     el.style.transform = `translate(${n.x}px, ${n.y}px)`;
     if (n.type === 'video') {
@@ -467,7 +470,7 @@
     // 标题在卡片外面（无背景），对齐参考图
     const title = document.createElement('div');
     title.className = 'node-title';
-    title.innerHTML = `<span class="n-icon">${NODE_ICON[n.type] || ''}</span><span class="n-name">${esc(n.title)}</span>`;
+    title.innerHTML = `<span class="n-icon">${n.generationMode === 'audio' ? icon('music') : NODE_ICON[n.type] || ''}</span><span class="n-name">${esc(n.title)}</span>`;
     // 双击标题改名（所有节点类型都支持）：标题本来就是「名字」，双击它改名字最直觉。
     // 图标和右侧药丸不参与，只有 .n-name 这一截可编辑。
     const nameEl = title.querySelector('.n-name');
@@ -515,7 +518,7 @@
         title.appendChild(pill);
       }
     }
-    if (n.type === 'wf') {
+    if (n.type === 'wf' && n.generationMode !== 'audio') {
       const runBtn = document.createElement('button');
       runBtn.className = 'n-run primary';
       runBtn.textContent = '运行';
@@ -535,7 +538,7 @@
     const body = document.createElement('div');
     body.className = 'node-body';
     card.appendChild(body);
-    if (n.type === 'video' || n.type === 'text') el.style.width = `${nodeWidth(n)}px`;
+    if (n.type === 'video' || n.type === 'text' || n.generationMode === 'audio') el.style.width = `${nodeWidth(n)}px`;
     else if (n.w) el.style.width = `${n.w}px`;
 
     // 图片节点不再支持拖拽缩放：尺寸固定，避免缩放手柄和连线/面板抢事件
@@ -777,11 +780,14 @@
         thumb.appendChild(count);
         const nav = document.createElement('div');
         nav.className = 'img-nav';
-        [['prev', -1, '‹', '上一张（←）'], ['next', 1, '›', '下一张（→）']].forEach(([cls, d, ch, tip]) => {
+        [['prev', -1, '上一张（←）'], ['next', 1, '下一张（→）']].forEach(([cls, d, tip]) => {
           const b = document.createElement('button');
           b.type = 'button';
           b.className = `nav-btn ${cls}`;
-          b.textContent = ch;
+          b.setAttribute('aria-label', tip);
+          b.innerHTML = `<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none">
+            <path d="${d < 0 ? 'M7.5 3 L4.5 6 L7.5 9' : 'M4.5 3 L7.5 6 L4.5 9'}"/>
+          </svg>`;
           b.title = tip;
           b.onclick = (ev) => { ev.stopPropagation(); stepGallery(n, d); };
           nav.appendChild(b);
@@ -855,7 +861,9 @@
       paintDirectorShotPorts(n, shotPorts);
       card.appendChild(shotPorts);
     } else if (n.type === 'wf') {
-      body.appendChild(n.generationMode === 'audio' ? buildOutBody(n) : buildWfBody(n, linkedInputs));
+      if (n.generationMode === 'audio') {
+        body.appendChild(buildMusicPreview(n));
+      } else body.appendChild(buildWfBody(n, linkedInputs));
       const wfIn = makeTypedPort(n, 'in', 'any', linkedInputs.size > 0, '拖动可反向接线；点一下打开设置');
       wfIn.onpointerdown = (ev) => startWfInputDrag(ev, n);
       card.appendChild(wfIn);
@@ -894,6 +902,11 @@
       startNodeDrag(ev, moving);
     };
     if (n.generationMode === 'text') el.appendChild(buildTextGenPanel(n));
+    if (n.generationMode === 'audio') {
+      el.classList.add('generation-node');
+      el.appendChild(buildMusicPanel(n, linkedInputs));
+      return el;
+    }
     const panel = el.querySelector('.gen-panel');
     if (panel) {
       el.classList.add('generation-node');
@@ -914,8 +927,374 @@
     return n.generationMode || (n.type === 'video' ? 'video' : 'image');
   }
 
-  function switchGenerationMode(n, mode) {
-    if (mode === 'audio' || generationModeOf(n) === mode) return;
+  const musicFormats = { mp3: 'MP3', flac: 'FLAC', opus: 'Opus', wav: 'WAV' };
+
+  function musicFormatLabel(inputs) {
+    const quality = inputs['format.quality'];
+    return musicFormats[inputs.format] + (quality ? ' · ' + quality : '');
+  }
+
+  function buildMusicPanel(n, linkedInputs) {
+    const panel = document.createElement('div');
+    panel.className = 'gen-panel unified-generator music-panel';
+    panel.dataset.panelFor = n.id;
+    panel.dataset.side = 'bottom';
+    panel.onpointerdown = ev => ev.stopPropagation();
+    const editor = document.createElement('div');
+    editor.className = 'generation-editor';
+    const fields = document.createElement('div');
+    fields.className = 'music-fields';
+    for (const slot of n.slots) fields.appendChild(buildSlot(n, slot, linkedInputs.has(slot.key)));
+    const bar = document.createElement('div');
+    bar.className = 'gen-bar';
+    const busy = ['queued', 'running'].includes(n.status);
+    const workflow = n.audioWorkflow || 'music';
+    const model = document.createElement('select');
+    model.className = 'music-model';
+    model.setAttribute('aria-label', '音频工作流');
+    model.title = '切换音乐和人物台词工作流';
+    for (const [key, item] of Object.entries(audioWorkflows)) model.add(new window.Option(item.label, key));
+    model.value = workflow;
+    model.disabled = busy;
+    model.onchange = () => switchAudioWorkflow(n, model);
+    const send = makeGenControlButton({
+      className: 'gen-run' + (busy ? ' busy' : ''),
+      title: busy ? '中断生成' : '生成' + audioWorkflows[workflow].label, html: busy ? '■' : icon('arrowUp'),
+      onClick: () => busy ? cancelJob(n) : runWorkflow(n),
+    });
+    send.setAttribute('aria-label', send.title);
+    const format = document.createElement('select');
+    format.className = 'music-format';
+    format.title = '生成格式';
+    format.setAttribute('aria-label', format.title);
+    const output = n.graph['13'].inputs;
+    for (const [value, label] of Object.entries(musicFormats)) format.add(new window.Option(label, value));
+    format.value = output.format;
+    format.disabled = busy;
+    format.onchange = () => {
+      output.format = format.value;
+      if (format.value === 'flac' || format.value === 'wav') delete output['format.quality'];
+      else output['format.quality'] = format.value === 'mp3' ? 'V0' : '128k';
+      const label = panel.closest('.music-node').querySelector('.music-info .music-output-format');
+      if (label && !n.artifacts?.some(a => a.kind === 'audio')) label.textContent = musicFormatLabel(output);
+      queueSave(); commit();
+    };
+    bar.append(model, format, ...Array.from(fields.querySelectorAll('.slot:not(.wide)')), send);
+    editor.append(fields, bar);
+    const tabs = buildGenerationTabs(n);
+    const expand = makeGenControlButton({
+      className: 'chip icon-only gen-expand music-expand', title: '放大编辑' + audioWorkflows[workflow].fields.join('和'), html: icon('expand'),
+      onClick: () => editMusicText(n),
+    });
+    expand.setAttribute('aria-label', expand.title);
+    tabs.appendChild(expand);
+    panel.append(tabs, editor);
+    return panel;
+  }
+
+  function editMusicText(n) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'music-dialog';
+    dialog.setAttribute('aria-label', '编辑' + audioWorkflows[n.audioWorkflow || 'music'].fields.join('和'));
+    dialog.innerHTML = '<form method="dialog"><div class="music-columns"></div><footer><button value="cancel">取消</button><button class="primary" value="save">应用</button></footer></form>';
+    const columns = dialog.querySelector('.music-columns');
+    const values = n.values;
+    const inputs = n.slots.filter(slot => slot.kind === 'text').map(slot => {
+      const link = state.links.find(l => l.to === n.id && l.toKey === slot.key);
+      const label = document.createElement('label');
+      label.textContent = slot.node_title + (link ? '（已连线，只读）' : '');
+      const input = document.createElement('textarea');
+      input.value = (link ? getNode(link.from)?.value : values[slot.key]) ?? '';
+      input.readOnly = !!link;
+      input.placeholder = musicPlaceholder(n, slot);
+      label.appendChild(input);
+      columns.appendChild(label);
+      return { key: slot.key, input };
+    });
+    dialog.onkeydown = ev => {
+      ev.stopPropagation();
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') dialog.close('save');
+    };
+    dialog.onclose = () => {
+      if (dialog.returnValue === 'save' && getNode(n.id) === n && n.values === values) {
+        const changed = inputs.filter(({ key, input }) => !input.readOnly && input.value !== values[key]);
+        if (changed.length) {
+          for (const { key, input } of changed) values[key] = input.value;
+          const panel = nodesEl.querySelector(`.music-panel[data-panel-for="${CSS.escape(n.id)}"]`);
+          panel?.querySelectorAll('.music-fields textarea').forEach((field, i) => {
+            if (!inputs[i].input.readOnly) field.value = values[inputs[i].key];
+          });
+          queueSave(); commit();
+        }
+      }
+      dialog.remove();
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.querySelector('textarea:not([readonly])')?.focus();
+  }
+
+  function musicPlaceholder(n, slot) {
+    if (n.audioWorkflow === 'dialogue') return slot.node === '2' ? '描述人物音色、情绪、语速和停顿…' : '只输入人物要说的话…';
+    return slot.node === '2' ? '描述曲风、情绪、人声和乐器…' : '输入歌词，可用 [Verse]、[Chorus] 标记段落…';
+  }
+
+  function musicTime(seconds) {
+    const t = Number.isFinite(seconds) ? Math.floor(seconds) : 0;
+    return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+  }
+
+  function musicControls(player, status) {
+    player.controls = false;
+    const controls = document.createElement('div');
+    controls.className = 'music-controls';
+    controls.innerHTML = `
+      <button class="music-play" aria-label="播放"><svg viewBox="0 0 24 24"><path d="M7 4L20 12L7 20Z"/></svg></button>
+      <span>0:00</span><input type="range" aria-label="播放位置" min="0" max="1" step="0.01" value="0" disabled><span>0:00</span>
+      <button class="music-mute" aria-label="静音"><svg viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z"/><path fill="none" stroke="currentColor" stroke-width="1.8" d="M15 8Q19 12 15 16M18 5Q25 12 18 19"/></svg></button>
+      <input type="range" aria-label="音量" min="0" max="1" step="0.01" value="1">`;
+    const [play, elapsed, seek, duration, mute, volume] = controls.children;
+    const fill = input => input.style.setProperty('--fill', (100 * input.value / input.max) + '%');
+    function sync() {
+      const paused = player.paused;
+      play.setAttribute('aria-label', paused ? '播放' : '暂停');
+      play.querySelector('path').setAttribute('d', paused ? 'M7 4L20 12L7 20Z' : 'M6 5H10V19H6ZM14 5H18V19H14Z');
+    }
+    play.onclick = async () => {
+      if (!player.paused) return player.pause();
+      try { await player.play(); } catch { status.textContent = '无法播放，请检查音频文件'; }
+    };
+    player.onplay = player.onpause = sync;
+    function update() {
+      seek.disabled = !Number.isFinite(player.duration) || !player.duration;
+      if (!seek.disabled) seek.max = player.duration;
+      seek.value = player.currentTime;
+      elapsed.textContent = musicTime(player.currentTime);
+      duration.textContent = musicTime(player.duration);
+      seek.setAttribute('aria-valuetext', elapsed.textContent + ' / ' + duration.textContent);
+      fill(seek);
+    }
+    player.ondurationchange = player.ontimeupdate = update;
+    update();
+    seek.oninput = () => { player.currentTime = +seek.value; update(); };
+    volume.oninput = () => { player.muted = false; player.volume = +volume.value; };
+    mute.onclick = () => {
+      if (player.volume === 0) { player.volume = 1; player.muted = false; }
+      else player.muted = !player.muted;
+    };
+    player.onvolumechange = () => {
+      volume.value = player.muted ? 0 : player.volume;
+      mute.setAttribute('aria-label', +volume.value ? '静音' : '取消静音');
+      mute.querySelector('path:last-child').setAttribute('d', +volume.value ? 'M15 8Q19 12 15 16M18 5Q25 12 18 19' : 'M15 9L21 15M21 9L15 15');
+      fill(volume);
+    };
+    player.onvolumechange();
+    player.after(controls);
+  }
+
+  function paintMusicWave(canvas, peaks, progress = 0) {
+    const ctx = canvas.getContext('2d');
+    const { width, height } = canvas;
+    const step = width / peaks.length;
+    const gradient = ctx.createLinearGradient(0, 0, Math.max(1, width * progress), 0);
+    gradient.addColorStop(0, '#558dff');
+    gradient.addColorStop(1, '#74dcff');
+    ctx.clearRect(0, 0, width, height);
+    peaks.forEach((peak, i) => {
+      const h = Math.max(5, peak * height);
+      ctx.fillStyle = i / peaks.length < progress ? gradient : '#a4a8b1';
+      ctx.beginPath();
+      ctx.roundRect(i * step + 1, (height - h) / 2, step - 2.5, h, 2);
+      ctx.fill();
+    });
+  }
+
+  async function drawMusicWave(canvas, player) {
+    const peaks = new Float32Array(180);
+    const paint = () => paintMusicWave(canvas, peaks, player.currentTime / player.duration || 0);
+    try {
+      const response = await fetch(player.src);
+      if (!response.ok) return;
+      const bytes = await response.arrayBuffer();
+      if (!canvas.isConnected) return;
+      const decoder = new window.OfflineAudioContext(1, 1, 22050);
+      const audio = await decoder.decodeAudioData(bytes);
+      if (!canvas.isConnected) return;
+      for (let c = 0; c < audio.numberOfChannels; c++) {
+        const samples = audio.getChannelData(c);
+        for (let i = 0; i < samples.length; i++) {
+          const index = Math.floor(i * peaks.length / samples.length);
+          peaks[index] = Math.max(peaks[index], Math.abs(samples[i]));
+        }
+      }
+      canvas.classList.add('ready');
+      paint();
+      player.addEventListener('timeupdate', paint);
+    } catch {
+      // 解码失败时仍可用进度条和下载按钮。
+    }
+  }
+
+  function musicWave(player) {
+    const wrap = document.createElement('div');
+    wrap.className = 'music-wave';
+    const wave = document.createElement('canvas');
+    wave.width = 1160; wave.height = 176;
+    wrap.appendChild(wave);
+    if (!player) {
+      const peaks = Array.from({ length: 180 }, (_, i) =>
+        0.06 + Math.abs(Math.sin(i * 0.14) * Math.cos(i * 0.057) * Math.cos(i * 1.71)) * 0.85);
+      paintMusicWave(wave, peaks);
+      return wrap;
+    }
+    const tip = document.createElement('span');
+    tip.hidden = true;
+    wrap.appendChild(tip);
+    wrap.onpointerdown = ev => ev.stopPropagation();
+    function position(ev) {
+      const r = wave.getBoundingClientRect();
+      return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+    }
+    wave.onpointermove = ev => {
+      if (!Number.isFinite(player.duration)) return;
+      const x = position(ev);
+      tip.textContent = musicTime(player.duration * x);
+      tip.style.left = 'clamp(24px, ' + x * 100 + '%, 100% - 24px)';
+      tip.hidden = false;
+    };
+    wave.onpointerleave = () => { tip.hidden = true; };
+    wave.onclick = ev => {
+      if (Number.isFinite(player.duration)) player.currentTime = player.duration * position(ev);
+    };
+    player.onloadedmetadata = () => drawMusicWave(wave, player);
+    return wrap;
+  }
+
+  function buildMusicPreview(n) {
+    const preview = document.createElement('div');
+    preview.className = 'music-preview';
+    const track = n.artifacts?.find(a => a.kind === 'audio');
+    const top = document.createElement('div');
+    top.className = 'music-info';
+    const status = document.createElement('span');
+    status.className = 'wf-status' + (n.status === 'error' ? ' error' : '');
+    status.setAttribute('role', 'status');
+    status.textContent = n.statusText || '音频预览';
+    const format = document.createElement('span');
+    format.className = 'music-output-format';
+    const ext = track?.filename.split('.').pop().toLowerCase();
+    format.textContent = track
+      ? track.musicFormat || musicFormats[ext] || ext.toUpperCase()
+      : musicFormatLabel(n.graph['13'].inputs);
+    top.append(status, format);
+    preview.appendChild(top);
+    if (track) {
+      const result = buildArtifact(n, track);
+      const download = result.querySelector('a');
+      download.innerHTML = icon('download') + '下载';
+      download.setAttribute('aria-label', '下载音频');
+      const player = result.querySelector('audio');
+      musicControls(player, status);
+      player.onerror = () => { status.textContent = '无法播放，请检查音频文件'; };
+      preview.append(musicWave(player), result);
+    } else {
+      const busy = ['queued', 'running'].includes(n.status);
+      preview.classList.toggle('generating', busy);
+      const caption = document.createElement('span');
+      caption.className = 'music-caption';
+      caption.textContent = busy ? '等待音频输出' : '生成后在这里试听';
+      preview.append(musicWave(), caption);
+    }
+    return preview;
+  }
+
+  const audioWorkflows = {
+    music: { label: '音乐', id: 'lib:ACE Music V1 Flash - Text to Music', fields: ['音乐描述', '歌词'] },
+    dialogue: { label: '人物台词', id: 'lib:ACE Music V1 Flash - 人物台词（本地纯对白引导）', fields: ['人物与表演指令', '人物台词'] },
+  };
+
+  async function switchAudioWorkflow(n, select) {
+    const current = n.audioWorkflow || 'music';
+    const next = select.value;
+    if (current === next) return;
+    select.disabled = true;
+    try {
+      const target = n.otherAudio?.audioWorkflow === next ? n.otherAudio : await musicTemplate(next);
+      if (!select.isConnected || getNode(n.id) !== n || ['queued', 'running'].includes(n.status)) return;
+      const { graph, slots, values, nodeCount, artifacts, statusText, status } = n;
+      n.otherAudio = { audioWorkflow: current, graph, slots, values, nodeCount, artifacts, statusText, status };
+      Object.assign(n, {
+        audioWorkflow: next, graph: target.graph, slots: target.slots, values: target.values,
+        nodeCount: target.nodeCount, artifacts: target.artifacts || [],
+        status: target.status || 'idle', statusText: target.statusText || '',
+      });
+      syncOutputs(n);
+      rerenderNode(n.id, true);
+      renderLinks(); queueSave(); commit();
+    } catch (err) {
+      flash(err.message);
+    } finally {
+      select.value = current;
+      select.disabled = false;
+    }
+  }
+
+  // 新安装没有本地工作流库。只构造运行所需的节点，不携带用户草稿。
+  function defaultAudioGraph(dialogue) {
+    const node = (class_type, inputs) => ({ class_type, inputs });
+    const common = { clip: ['1', 1], caption: ['2', 0], lyrics: ['3', 0], duration: ['4', 0], seed: ['5', 0], loop_depth: 2,
+      abc_temperature: 0.7, abc_top_k: 30, abc_top_p: 0.9, abc_repetition_penalty: 1.005, abc_penalty_window: 100 };
+    const graph = {
+      1: node('CheckpointLoaderSimple', { ckpt_name: 'ace_music_v1_flash_int8_convrot.safetensors' }),
+      2: node('PrimitiveStringMultiline', { value: dialogue ? '普通话自然对白，单人近麦干声，无伴奏，不唱歌。' : '' }),
+      3: node('PrimitiveStringMultiline', { value: '' }),
+      4: node('PrimitiveFloat', { value: dialogue ? 30 : 60 }),
+      5: node('SeedNode', { seed: 42 }),
+      7: node('TextEncodeAceMusicFlash', {
+        ...common, use_abc: false, plan_mode: 'use supplied plan',
+        'plan_mode.plan': dialogue ? 'language: zh\nbpm: N/A\nkeyscale: N/A\ntimesignature: N/A' : ['6', 1],
+        abc: dialogue ? '' : ['6', 0], music_temperature: 1, music_top_k: 100,
+        music_top_p: 0.95, music_repetition_penalty: 1.2, music_penalty_window: 50,
+      }),
+      8: node('EmptyAceMusicFlashLatentAudio', { seconds: ['7', 1], batch_size: 1 }),
+      9: node('ConditioningZeroOut', { conditioning: ['7', 0] }),
+      10: node('KSampler', { model: ['1', 0], positive: ['7', 0], negative: ['9', 0], latent_image: ['8', 0],
+        seed: ['5', 0], steps: 15, cfg: 1, sampler_name: 'ab3', scheduler: 'simple', denoise: 1 }),
+      11: node('VAEDecodeAudio', { samples: ['10', 0], vae: ['1', 2] }),
+      13: node('SaveAudioAdvanced', { audio: ['11', 0], format: 'mp3', 'format.quality': 'V0',
+        filename_prefix: dialogue ? 'audio/ace_dialogue' : 'audio/ace_music_flash' }),
+    };
+    if (!dialogue) graph[6] = node('AceMusicFlashGenerateABC', {
+      ...common, max_abc_tokens: 8192, plan_mode: 'generate', 'plan_mode.plan_temperature': 1,
+      'plan_mode.plan_top_k': 30, 'plan_mode.plan_top_p': 0.9, 'plan_mode.plan_repetition_penalty': 1,
+      'plan_mode.plan_penalty_window': 0,
+    });
+    return graph;
+  }
+
+  async function musicTemplate(audioWorkflow = 'music') {
+    const config = audioWorkflows[audioWorkflow];
+    const graph = await loadGraphById(config.id) || defaultAudioGraph(audioWorkflow === 'dialogue');
+    if (graph?.['7']?.class_type !== 'TextEncodeAceMusicFlash') throw new Error('工作流库中缺少 ACE Music V1 Flash ' + config.label + '工作流');
+    const slots = [
+      ['2', 'value', config.fields[0], 'text'],
+      ['3', 'value', config.fields[1], 'text'],
+      ['4', 'value', '最长时长（秒）', 'number'],
+      ['5', 'seed', '种子', 'seed'],
+    ].map(([node, input, node_title, kind]) => ({ node, input, node_title, kind, key: node + '.' + input }));
+    const values = Object.fromEntries(slots.map(s => [s.key, graph[s.node].inputs[s.input]]));
+    return { type: 'wf', generationMode: 'audio', audioWorkflow, title: 'ACE Music V1 Flash', graph, slots, values,
+      nodeCount: Object.keys(graph).length, status: 'idle' };
+  }
+
+  async function switchGenerationMode(n, mode) {
+    if (generationModeOf(n) === mode) return;
+    let music;
+    if (mode === 'audio' && !n.generationModes?.audio) {
+      const previous = generationModeOf(n);
+      try { music = await musicTemplate(); } catch (err) { flash(err.message); return; }
+      if (getNode(n.id) !== n || generationModeOf(n) !== previous) return;
+    }
     if (n.gen?.busy || n.expandAttempt || n.status === 'running' || n.status === 'queued') {
       flash('请等待当前生成完成或取消后再切换'); return;
     }
@@ -925,7 +1304,7 @@
     const saved = serialize().nodes.find((node) => node.id === n.id);
     delete saved.generationModes;
     modes[generationModeOf(n)] = saved;
-    const target = modes[mode] || {
+    const target = modes[mode] || music || {
       type: mode,
       title: { text: '文本', image: '图片', video: '视频' }[mode],
       gen: { prompt: n.gen?.prompt || '', wf: (mode === 'text' ? state.expansionWorkflow : wfDefaultId(mode === 'image' ? 'txt2img' : mode)) || '' },
@@ -947,10 +1326,7 @@
       button.type = 'button'; button.textContent = label; button.className = 'tab';
       button.setAttribute('role', 'tab');
       button.setAttribute('aria-selected', String(generationModeOf(n) === mode));
-      if (mode === 'audio') {
-        button.disabled = true;
-        button.title = '音频生成暂未开放';
-      } else button.onclick = () => switchGenerationMode(n, mode);
+      button.onclick = () => switchGenerationMode(n, mode);
       button.onkeydown = (ev) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) return;
         ev.preventDefault();
@@ -1170,7 +1546,7 @@
   function applyNodeSize(n, el0) {
     const el = el0 || nodesEl.querySelector(`.node[data-id="${CSS.escape(n.id)}"]`);
     if (!el) return;
-    if (n.type === 'video' || n.type === 'text') el.style.width = `${nodeWidth(n)}px`;
+    if (n.type === 'video' || n.type === 'text' || n.generationMode === 'audio') el.style.width = `${nodeWidth(n)}px`;
     else if (n.w) el.style.width = `${n.w}px`;
     const thumb = el.querySelector('.thumb');
     if (thumb && n.h) thumb.style.height = `${n.h}px`;
@@ -9023,6 +9399,22 @@
       box.appendChild(sel);
       row.appendChild(box);
     }
+    if (n.generationMode === 'audio') {
+      const field = row.querySelector('input, textarea');
+      const label = lab.querySelector('.name');
+      label.textContent = slot.node_title;
+      field.setAttribute('aria-label', slot.node_title);
+      label.onclick = () => field.focus();
+      if (!linked && slot.kind === 'text') {
+        field.placeholder = musicPlaceholder(n, slot);
+      }
+      const random = row.querySelector('.seedrow button');
+      if (random) {
+        random.title = '随机种子';
+        random.setAttribute('aria-label', random.title);
+        random.innerHTML = icon('rotate');
+      }
+    }
     return row;
   }
 
@@ -9037,6 +9429,15 @@
       img.addEventListener('dragstart', (ev) => ev.preventDefault());
       img.ondblclick = (ev) => { ev.stopPropagation(); openLightbox(url, null, 0, artifactImageInfo(a, n)); };
       box.appendChild(img);
+    } else if (a.kind === 'audio') {
+      box.classList.add('music-result');
+      box.onpointerdown = ev => ev.stopPropagation();
+      const player = document.createElement('audio');
+      player.controls = true; player.preload = 'metadata'; player.src = url;
+      const download = document.createElement('a');
+      download.href = url; download.download = a.filename; download.textContent = '下载音频';
+      box.append(player, download);
+      return box;
     } else if (a.kind === 'video') {
       const v = document.createElement('video');
       v.src = url; v.controls = true; v.preload = 'metadata';
@@ -11269,6 +11670,7 @@
 
   function selectDirectorShot(n, panel, id) {
     n.h3OpenShot = id;
+    paintDirectorShotActions(n, panel);
     panel.querySelectorAll('[data-director-shot]').forEach((group) => {
       group.hidden = group.dataset.directorShot !== id;
     });
@@ -11276,6 +11678,116 @@
       segment.setAttribute('aria-pressed', String(segment.dataset.shotId === id));
     });
     panel.querySelector('.h3-video-shots').scrollTop = 0;
+  }
+
+  function directorShotRanges(n) {
+    if (n.director.shotRanges) return n.director.shotRanges;
+    const fps = Number(n.director.outputSettings?.fps || n.director.native?.frame_rate || 24);
+    let start = 0;
+    return n.director.shots.map((shot) => {
+      const count = Math.max(5, Math.ceil((Math.round(shot.seconds * fps) - 5) / 17) * 17 + 5);
+      const range = { id: shot.id, start, count, fps };
+      start += count;
+      return range;
+    });
+  }
+
+  const directorPreviewOpen = new WeakMap();
+
+  function mountDirectorPreview(n, panel) {
+    const preview = panel.querySelector('.director-timeline-preview');
+    const toggle = panel.querySelector('[data-director-preview]');
+    const artifact = n.artifacts?.find((item) => item.kind === 'video');
+    const available = Boolean(artifact);
+    toggle.hidden = false;
+    toggle.textContent = '▾ 展开时间线预览';
+    toggle.disabled = !available;
+    toggle.title = available ? '展开或收起视频时间线预览' : '生成视频后即可展开时间线预览';
+    if (!available) return;
+    const fps = directorShotRanges(n)[0]?.fps || 24;
+    const video = preview.querySelector('video');
+    const slider = preview.querySelector('input');
+    const position = preview.querySelector('output');
+    const setOpen = (open) => {
+      directorPreviewOpen.set(n, open);
+      preview.hidden = !open;
+      toggle.textContent = open ? '▴ 收起时间线预览' : '▾ 展开时间线预览';
+      toggle.setAttribute('aria-expanded', String(open));
+      if (!open) video.pause();
+      else if (!video.getAttribute('src')) video.src = artifactURL(artifact);
+    };
+    const update = () => {
+      const total = Math.max(1, Math.round((video.duration || 0) * fps));
+      const frame = Math.min(total - 1, Math.max(0, Math.floor(video.currentTime * fps + 0.0001)));
+      slider.max = total - 1; slider.value = frame;
+      position.textContent = `第 ${frame + 1} / ${total} 帧`;
+      panel.querySelector('.director-time-guide')?.directorSetFrame?.(total > 1 ? frame / (total - 1) : 0);
+      if (video.directorStopAt != null && video.currentTime >= video.directorStopAt) {
+        video.pause(); video.directorStopAt = null;
+      }
+    };
+    video.onloadedmetadata = video.ontimeupdate = video.onseeked = update;
+    const seek = (frame) => {
+      if (!Number.isFinite(video.duration)) return;
+      video.pause(); video.directorStopAt = null;
+      video.currentTime = Math.min(Math.max(0, video.duration - 0.001), Math.max(0, (frame + 0.5) / fps));
+    };
+    slider.oninput = () => seek(Number(slider.value));
+    preview.querySelector('[data-prev-frame]').onclick = () => seek(Number(slider.value) - 1);
+    preview.querySelector('[data-next-frame]').onclick = () => seek(Number(slider.value) + 1);
+    toggle.onclick = () => setOpen(preview.hidden);
+    preview.directorPlayRange = (range) => {
+      setOpen(true);
+      const play = () => {
+        video.currentTime = Math.min(range.start / range.fps, Math.max(0, video.duration - 0.001));
+        video.directorStopAt = Math.min(video.duration, (range.start + range.count) / range.fps);
+        video.play().catch(() => {});
+      };
+      if (video.readyState >= 1) play();
+      else video.addEventListener('loadedmetadata', play, { once: true });
+    };
+    setOpen(directorPreviewOpen.get(n) ?? true);
+  }
+
+  function paintDirectorShotActions(n, panel) {
+    const actions = panel.querySelector('.director-shot-actions');
+    if (!actions) return;
+    actions.replaceChildren();
+    const range = directorShotRanges(n).find((item) => item.id === n.h3OpenShot);
+    const artifact = n.artifacts?.[0];
+    actions.hidden = !range || !artifact?.filename;
+    if (actions.hidden) return;
+    for (const [label, play] of [['播放本段', true], ['导出本段', false]]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.onclick = async () => {
+        if (play) {
+          panel.querySelector('.director-timeline-preview')?.directorPlayRange?.(range);
+          return;
+        }
+        button.disabled = true;
+        button.textContent = '正在提取…';
+        try {
+          const response = await fetch('/api/h3-director/shot-video', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename: artifact.filename, subfolder: artifact.subfolder,
+              type: artifact.type, start: range.start, count: range.count, fps: range.fps }),
+          });
+          if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            throw new Error(error.error || `提取失败 (${response.status})`);
+          }
+          const url = URL.createObjectURL(await response.blob());
+          const filename = `分镜-${n.director.shots.findIndex((shot) => shot.id === range.id) + 1}.mp4`;
+          const link = document.createElement('a');
+          link.href = url; link.download = filename; link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
+        } catch (error) { flash(error.message); }
+        finally { button.disabled = false; button.textContent = label; }
+      };
+      actions.appendChild(button);
+    }
   }
 
   function deleteDirectorShot(n, id, focusTimeline = false) {
@@ -11399,6 +11911,13 @@
       ruler.setAttribute('aria-valuenow', guideFrame);
       ruler.setAttribute('aria-valuetext', format(guideFrame));
     };
+    guide.directorSetFrame = (fraction) => setGuide(fraction * total);
+    const seekPreview = (frame) => {
+      const video = panel.querySelector('.director-timeline-preview video');
+      if (!video || !Number.isFinite(video.duration) || !total) return;
+      video.pause(); video.directorStopAt = null;
+      video.currentTime = Math.min(Math.max(0, video.duration - 0.001), frame / total * video.duration);
+    };
     ruler.setAttribute('aria-valuemax', total);
     setGuide(guideFrame);
     const positionGuide = (event) => {
@@ -11406,7 +11925,7 @@
       if (!bounds.width) return;
       const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
       const frame = fraction * total;
-      if (ruler.hasPointerCapture(event.pointerId)) setGuide(frame);
+      if (ruler.hasPointerCapture(event.pointerId)) { setGuide(frame); seekPreview(frame); }
       tooltip.textContent = format(frame);
       guide.style.setProperty('--director-guide-hover', `${fraction * 100}%`);
     };
@@ -11424,6 +11943,7 @@
       event.preventDefault();
       event.stopPropagation();
       setGuide(positions[event.key]);
+      seekPreview(guideFrame);
     };
     timeline.querySelector('.director-timeline-duration').textContent = `${duration} 秒 · 生成用帧数 ${totalGenerationFrames}`;
     ruler.replaceChildren();
@@ -11443,6 +11963,8 @@
       }
     }
     const common = longVideoCommonRefs(n);
+    const ranges = new Map(directorShotRanges(n).map((range) => [range.id, range]));
+    const finishedVideo = n.artifacts?.find((artifact) => artifact.kind === 'video');
     let start = 0;
     let generatedEnd = 0;
     shots.forEach((shot, index) => {
@@ -11459,7 +11981,40 @@
       segment.setAttribute('aria-pressed', String(shot.id === n.h3OpenShot));
       const source = (shot.refs || []).map(shotImageURL).find(Boolean)
         || common.find((ref) => ref.url && usesCommonRef(shot, ref.key))?.url;
-      if (source) {
+      const range = ranges.get(shot.id);
+      if (finishedVideo && range) {
+        const filmstrip = document.createElement('div');
+        filmstrip.className = 'director-segment-filmstrip';
+        segment.appendChild(filmstrip);
+        const decoder = document.createElement('video');
+        decoder.muted = true;
+        decoder.preload = 'auto';
+        decoder.onloadeddata = async () => {
+          if (!filmstrip.isConnected || !decoder.videoWidth) return;
+          const width = filmstrip.clientWidth;
+          const count = Math.max(1, Math.min(range.count, Math.ceil(width / (104 * decoder.videoWidth / decoder.videoHeight))));
+          const tiles = Array.from({ length: count }, () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(104 * decoder.videoWidth / decoder.videoHeight));
+            canvas.height = 104;
+            filmstrip.appendChild(canvas);
+            return canvas;
+          });
+          for (let i = 0; i < count && filmstrip.isConnected; i++) {
+            const frame = range.start + Math.min(range.count - 1, Math.floor(i * range.count / count));
+            const time = Math.min(Math.max(0, decoder.duration - 0.001), (frame + 0.5) / range.fps);
+            if (Math.abs(decoder.currentTime - time) > 0.0001) {
+              const ready = new Promise((resolve) => decoder.addEventListener('seeked', resolve, { once: true }));
+              decoder.currentTime = time;
+              await ready;
+            }
+            tiles[i].getContext('2d').drawImage(decoder, 0, 0, tiles[i].width, tiles[i].height);
+          }
+          decoder.removeAttribute('src');
+          decoder.load();
+        };
+        decoder.src = artifactURL(finishedVideo);
+      } else if (source) {
         const thumb = document.createElement('img');
         thumb.src = source;
         thumb.alt = '';
@@ -11486,6 +12041,7 @@
       track.appendChild(segment);
       start += frames[index];
     });
+    paintDirectorShotActions(n, panel);
   }
 
   function openDirectorAspect(anchor, n, width, height) {
@@ -11600,13 +12156,24 @@
             <section class="director-timeline" aria-label="分镜时间线">
               <div class="director-timeline-actions">
                 <div class="director-timeline-duration"></div>
+                <button type="button" data-director-preview>▾ 展开时间线预览</button>
                 <button type="button" data-add>${icon('plus')}<span>新增分镜</span></button>
+              </div>
+              <div class="director-timeline-preview" hidden>
+                <video controls playsinline preload="metadata"></video>
+                <div class="director-frame-controls">
+                  <button type="button" data-prev-frame>上一帧</button>
+                  <input type="range" min="0" max="0" value="0" step="1" aria-label="视频帧位置">
+                  <button type="button" data-next-frame>下一帧</button>
+                  <output>第 1 帧</output>
+                </div>
               </div>
               <div class="director-time-guide">
                 <div class="director-ruler" role="slider" tabindex="0" aria-label="时间基线" aria-valuemin="0"></div>
                 <div class="director-track"></div>
                 <span class="director-guide-tooltip" aria-hidden="true"></span>
               </div>
+              <div class="director-shot-actions" hidden></div>
             </section>
             <strong>公共参考图</strong>
             <div class="h3-video-refbar">
@@ -11621,6 +12188,8 @@
             <div class="h3-video-shots"></div>
           </div>
           <div class="director-controls director-output-controls director-actions">
+            <label>LoRA <select name="directorLora" aria-label="LoRA"><option value="__default__">工作流默认</option><option value="">不加载</option></select></label>
+            <label>强度 <input name="directorLoraStrength" type="number" min="-10" max="10" step="0.1" required></label>
             <label>采样 <select aria-label="采样步数" name="steps"><option value="2">2 步</option><option value="4">4 步</option></select></label>
             <button type="button" data-director-aspect aria-label="画幅和分辨率"></button>
             <label>帧率 <input name="outputFps" type="number" min="1" max="240" step="0.01" required></label>
@@ -11638,6 +12207,31 @@
     const steps = fields.namedItem('steps');
     steps.value = d.steps;
     steps.onchange = () => { d.steps = Number(steps.value); save(); };
+    const lora = fields.namedItem('directorLora');
+    const strength = fields.namedItem('directorLoraStrength');
+    const addLoraOption = (name) => {
+      const option = document.createElement('option');
+      option.value = name;
+      option.textContent = name;
+      lora.appendChild(option);
+    };
+    const selectedLora = d.lora?.name ?? '__default__';
+    if (selectedLora && selectedLora !== '__default__') addLoraOption(selectedLora);
+    lora.value = selectedLora;
+    strength.value = d.lora?.strength ?? 1;
+    strength.disabled = !lora.value;
+    lora.onchange = strength.onchange = () => {
+      strength.disabled = !lora.value;
+      if (!strength.validity.valid) return;
+      d.lora = { name: lora.value, strength: strength.valueAsNumber };
+      save();
+    };
+    api('/api/h3-director/lora-info').then((info) => {
+      const names = info.LoraLoader?.input?.required?.lora_name?.[0];
+      if (!Array.isArray(names)) return;
+      const existing = new Set(Array.from(lora.options, (option) => option.value));
+      for (const name of names) if (!existing.has(name)) addLoraOption(name);
+    }).catch(() => {});
     const original = d.native ? JSON.parse(d.native.timeline_data) : {};
     const aspectButton = panel.querySelector('[data-director-aspect]');
     const width = () => d.outputSettings?.width ?? original.output?.width ?? original.width ?? 768;
@@ -11737,6 +12331,7 @@
       shots.appendChild(group);
     });
     paintDirectorTimeline(n, panel);
+    mountDirectorPreview(n, panel);
     panel.querySelector('[data-add]').onclick = () => {
       const shot = { ...newDirectorShot(), seconds: 5, continuityFromPrev: true };
       d.shots.push(shot);
@@ -11765,14 +12360,8 @@
     panel.className = 'director-form';
     panel.appendChild(buildDirectorTimeline(n));
     const scrollContent = panel.querySelector('.director-scroll-content');
-    for (const artifact of n.artifacts || []) {
-      const player = document.createElement('video');
-      player.controls = true;
-      player.preload = 'metadata';
-      player.src = artifactURL(artifact);
-      player.onpointerdown = (ev) => ev.stopPropagation();
-      scrollContent.appendChild(player);
-    }
+    const reportRow = document.createElement('div');
+    reportRow.className = 'director-report-row';
     if (n.director.report) {
       const report = document.createElement('details');
       const summary = document.createElement('summary');
@@ -11780,8 +12369,10 @@
       const content = document.createElement('pre');
       content.textContent = n.director.report;
       report.append(summary, content);
-      scrollContent.appendChild(report);
+      reportRow.appendChild(report);
     }
+    reportRow.appendChild(panel.querySelector('.director-status'));
+    scrollContent.appendChild(reportRow);
     return panel;
   }
 
@@ -11880,6 +12471,14 @@
         cache_name: `infisheet-${state.projectId || state.bootAt}-${n.id}`,
       });
       graph['114'].inputs.value = director.steps;
+      if (director.lora?.name === '') {
+        graph['117'].inputs.model = ['1', 0];
+        graph['118'].inputs.model = ['1', 0];
+        delete graph['17'];
+      } else if (director.lora) {
+        if (director.lora.name !== '__default__') graph['17'].inputs.lora_name = director.lora.name;
+        graph['17'].inputs.strength_model = director.lora.strength;
+      }
       delete graph['30'];
       if (canceled()) return;
       const result = await postJson('/api/run', { graph });
@@ -11910,7 +12509,16 @@
         n.statusText = message || '视频已生成';
         if (videos.length) {
           n.artifacts = videos;
+          n.director.shotRanges = (timeline.segments || []).map((segment) => ({
+            id: segment.id, start: segment.start, count: segment.frameCount, fps: Number(timeline.frameRate),
+          }));
           syncOutputs(n);
+          if (!state.links.some((link) => link.from === n.id && getNode(link.to)?.type === 'video')) {
+            const output = addVideoNode(Math.round(n.x + nodeWidth(n) + 100), Math.round(n.y), {
+              title: '视频输出', plain: true,
+            }, true);
+            addLink(n.id, output.id, 'in');
+          }
           n.director.report = texts.filter((item) => String(item.node) === '52').map((item) => item.text).join('\n');
         }
         rerenderNode(n.id, true); queueSave(); commit();
@@ -12319,6 +12927,9 @@
         setProgress(n, res.progress ?? null);
         // 和图片节点同一条规矩：这一拍没数字就沿用上一次的，别把队列条目上的 % 抹掉
         patchJob(n.job, { phase: res.status, progress: n.progress ?? null, secs });
+        if (n.generationMode === 'audio' && typeof n.progress === 'number') {
+          n.statusText += ' · ' + Math.round(n.progress) + '%';
+        }
         paintWfStatus(n);          // 轻量更新，避免打断用户输入
         if (n.type === 'video' && n.gen) { n.gen.status = n.statusText; refreshGenPanel(n); updateVideoTools(); }
         return;
@@ -12361,6 +12972,11 @@
         if (n.type === 'video' && n.gen) clearProgress(n);
       } else if ((res.artifacts || []).length) {
         n.artifacts = artifactsForNode(n, res.artifacts);
+        if (n.generationMode === 'audio') {
+          for (const track of n.artifacts) {
+            if (track.kind === 'audio') track.musicFormat = musicFormatLabel(n.graph['13'].inputs);
+          }
+        }
         n.status = 'done';
         n.statusText = n.artifacts.length
           ? `完成 · ${secs}s · ${n.artifacts.length} 个产物`
@@ -13385,6 +14001,7 @@
     return {
     id: n.id, type: n.type, title: n.title, x: n.x, y: n.y, w: n.w, h: n.h,
     generationMode: n.generationMode, generationModes: n.generationModes, tag: n.tag,
+    audioWorkflow: n.audioWorkflow, otherAudio: n.otherAudio,
     storyboardOrder: n.storyboardOrder,
     director: n.director,
     value: n.value, dataURL: n.dataURL, uploaded: n.uploaded, filename: n.filename,
@@ -16121,8 +16738,19 @@
         btn.onclick = () => addImageStarter();
         btn.title = '新建图片节点，直接输入提示词生成';
       } else if (d.key === 'audio') {
-        btn.disabled = true;
-        btn.title = '音频生成暂未开放';
+        btn.title = '用 ACE Music V1 Flash 生成音乐或人物台词';
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const template = await musicTemplate();
+            if (!btn.isConnected) return;
+            const c = centerOfView();
+            const n = { ...template, id: uid('w'), x: Math.round(c.x - nodeWidth(template) / 2), y: Math.round(c.y - 295) };
+            state.nodes.push(n);
+            renderAll(); selectOnly(n.id); queueSave(); commit();
+          } catch (err) { flash(err.message); }
+          finally { btn.disabled = false; }
+        };
       } else if (d.key === 'video') {
         btn.onclick = () => {
           const c = centerOfView();

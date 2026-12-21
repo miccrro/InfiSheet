@@ -16,10 +16,10 @@ fs.writeFileSync(path.join(dataDir, 'library', '测试扩写.json'), JSON.string
   graph: { 1: { class_type: 'TextNode', inputs: { text: '' } } },
 }));
 const canvas = {
-  version: 2, name: '生成模式测试', rev: 0, seq: 2, groups: [], links: [],
+  version: 2, mediaDisplayScale: 0.7, name: '生成模式测试', rev: 0, seq: 2, groups: [], links: [],
   view: { x: 80, y: 80, k: 1 },
   nodes: [{ id: 'i1', type: 'image', title: '图片', x: 400, y: 100,
-    w: 132, h: 132, plain: false, dataURL: png, gen: { prompt: '图片草稿', wf: '', aspect: '1:1', style: { cat: 'anime', i: 0, cn: '测试风格' } } }],
+    w: 620, h: 620, plain: false, dataURL: png, gen: { prompt: '图片草稿', wf: '', aspect: '1:1', style: { cat: 'anime', i: 0, cn: '测试风格' } } }],
 };
 fs.writeFileSync(path.join(dataDir, 'projects', `${projectId}.json`), JSON.stringify(canvas));
 fs.writeFileSync(path.join(dataDir, 'projects', 'generation-empty.json'), JSON.stringify({
@@ -32,6 +32,7 @@ let page = null;
 try {
   chrome = await launchChrome({ port: await freePort(), profile, headless: true });
   page = await newPage(chrome.port);
+  await page.setViewport(1600, 1200);
   await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.__imageHeights = [];
     new MutationObserver(() => {
@@ -75,10 +76,10 @@ try {
   if (!await page.evaluate(`document.querySelector('.gen-prompt').textContent === '图片草稿' && document.querySelector('.n-genon').getAttribute('aria-expanded') === 'true'`)) {
     throw new Error('expansion must preserve the prompt and retain the toggle');
   }
-  await page.waitFor(`Math.abs(document.querySelector('.thumb')?.getBoundingClientRect().width - 92.4) < 0.02
-    && Math.abs(document.querySelector('.thumb')?.getBoundingClientRect().height - 92.4) < 0.02`);
+  await page.waitFor(`Math.abs(document.querySelector('.thumb')?.getBoundingClientRect().width - 620) < 0.02
+    && Math.abs(document.querySelector('.thumb')?.getBoundingClientRect().height - 620) < 0.02`);
   const initialHeights = await page.evaluate(`window.__imageHeights`);
-  if (!initialHeights.length || initialHeights.some((height) => Math.abs(height - 92.4) >= 0.02)) {
+  if (!initialHeights.length || initialHeights.some((height) => Math.abs(height - 620) >= 0.02)) {
     throw new Error('image rebuild must preserve known dimensions: ' + JSON.stringify(initialHeights));
   }
   const imageEdges = await page.evaluate(`(() => {
@@ -92,7 +93,7 @@ try {
   const scaledCanvas = await (await fetch(server.base + `api/projects/${projectId}`)).json();
   if (scaledCanvas.canvas.mediaDisplayScale !== 0.7) throw new Error('media display scale must be saved to prevent repeated shrinking');
   await page.evaluate(`location.reload()`);
-  await page.waitFor(`Math.abs(document.querySelector('.thumb')?.getBoundingClientRect().width - 92.4) < 0.02`, 10000);
+  await page.waitFor(`Math.abs(document.querySelector('.thumb')?.getBoundingClientRect().width - 620) < 0.02`, 10000);
   await page.click('.node[data-id="i1"] .node-title');
   await page.waitFor(`document.querySelector('.generation-tabs')?.querySelectorAll('button[role="tab"]').length === 4`);
   await page.waitFor(`!!document.querySelector('.gen-ref-style')`);
@@ -144,11 +145,14 @@ try {
     const prompt = document.querySelector('.gen-prompt');
     prompt.textContent = '视频草稿'; prompt.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  const audioPlaceholder = await page.evaluate(`(() => {
-    const audio = document.querySelector('.generation-tabs button:nth-child(4)');
-    return audio.disabled && audio.textContent === '音频生成' && !document.querySelector('.audio-generator');
+  await page.click('.generation-tabs button:nth-child(4)');
+  await page.waitFor(`document.querySelector('.music-model')?.value === 'music'`);
+  await page.evaluate(`(() => {
+    const select = document.querySelector('.music-model');
+    select.value = 'dialogue';
+    select.dispatchEvent(new Event('change'));
   })()`);
-  if (!audioPlaceholder) throw new Error('audio must remain a disabled name placeholder');
+  await page.waitFor(`!!document.querySelector('.music-fields textarea[aria-label="人物台词"]')`);
   await page.click('.generation-tabs button:nth-child(2)');
   await page.waitFor(`document.querySelector('.gen-prompt')?.textContent === '图片草稿'`);
   // 提示词扩写：结果替换提示词；进行中图标变 ×，再点一次取消。
@@ -257,9 +261,9 @@ try {
       throw new Error('prompt must grow until eight lines: ' + JSON.stringify(textSizing));
     }
   }
-  if (geometry.some((g) => g.preview[0] !== 640 || g.preview[1] !== 360
+  if (geometry.some((g) => g.preview[0] !== 620 || g.preview[1] !== 348.75
     || g.panel[0] !== 660 || g.promptHeight !== 58 || g.radius !== '16px'
-    || g.panelRadius !== '20px' || g.send[0] !== 32 || g.send[1] !== 32 || g.sendRadius !== '50%'
+    || g.panelRadius !== '16px' || g.send[0] !== 32 || g.send[1] !== 32 || g.sendRadius !== '50%'
     || g.border !== geometry[0].border || JSON.stringify(g.editor) !== JSON.stringify(geometry[0].editor)
     || g.panel[1] !== geometry[0].panel[1] || g.promptTop !== geometry[0].promptTop || g.footerTop !== geometry[0].footerTop)) {
     throw new Error('generation geometry differs: ' + JSON.stringify(geometry));
@@ -307,8 +311,8 @@ try {
   }));
   await page.evaluate(`localStorage.setItem('infisheet-project', 'generation-video'); location.reload()`);
   await page.waitFor(`document.querySelector('video')?.videoWidth === 320`, 10000);
-  await page.waitFor(`document.querySelector('.video-frame')?.getBoundingClientRect().width === 224
-    && document.querySelector('.video-frame')?.getBoundingClientRect().height === 336`, 10000);
+  await page.waitFor(`Math.abs(document.querySelector('.video-frame')?.getBoundingClientRect().width - 620 * 2 / 3) < 0.02
+    && document.querySelector('.video-frame')?.getBoundingClientRect().height === 620`, 10000);
   await page.waitFor(`document.querySelector('.node[data-id="v1"] .n-dim')?.textContent === '320 × 480'`, 3000);
   const videoPromptBeforeToggle = await page.evaluate(`document.querySelector('.video-generator .gen-prompt').textContent`);
   await page.evaluate(`document.querySelector('.node[data-id="v1"] .n-genon').click()`);
@@ -353,7 +357,7 @@ try {
     const rect = card?.getBoundingClientRect();
     const upload = document.querySelector('.video-generator .gen-upload').getBoundingClientRect();
     const previous = document.querySelector('.video-generator .gen-ref-text').getBoundingClientRect();
-    return rect && rect.width === 40 && rect.height === 46
+    return rect && rect.width === 46 && rect.height === 46
       && rect.top === upload.top && rect.left >= previous.right
       && getComputedStyle(card).borderRadius === '8px';
   })()`);
@@ -397,7 +401,7 @@ try {
       return { width: rect.width, height: rect.height, radius: getComputedStyle(card).borderRadius,
         text: card.title, icon: !!card.querySelector('.gen-text-preview svg') };
     })()`);
-    if (card.width !== 40 || card.height !== 46 || card.radius !== '8px' || !card.icon || !card.text.includes('修改后的文本')) {
+    if (card.width !== 46 || card.height !== 46 || card.radius !== '8px' || !card.icon || !card.text.includes('修改后的文本')) {
       throw new Error('text reference geometry: ' + JSON.stringify(card));
     }
   }
@@ -455,10 +459,10 @@ try {
   await page.waitFor(`document.querySelectorAll('#nodes .thumb.has-media-size').length === 2`, 10000);
   const sameSize = await page.evaluate(`(() => {
     const sizes = [...document.querySelectorAll('#nodes .thumb')].map((el) => el.getBoundingClientRect());
-    return sizes[0].width === 399 && sizes[0].height === 532
+    return sizes[0].width === 465 && sizes[0].height === 620
       && sizes[0].width === sizes[1].width && sizes[0].height === sizes[1].height;
   })()`);
-  if (!sameSize) throw new Error('original and generated images at 1536x2048 must both display at 399x532 (70% of the previous size)');
+  if (!sameSize) throw new Error('original and generated images at 1536x2048 must both display at 465x620');
   const beforeWorkflowDrop = await page.evaluate(`document.querySelectorAll('#nodes .node').length`);
   await page.evaluate(`(() => {
     const data = new DataTransfer();

@@ -758,6 +758,44 @@ def comfy_json(path: str, timeout: float = 30.0):
     return json.loads(raw.decode("utf-8"))
 
 
+def director_shot_video(payload: dict) -> bytes:
+    """从导演台的成片提取指定帧范围，保留音轨。"""
+    filename = str(payload.get("filename") or "")
+    subfolder = str(payload.get("subfolder") or "")
+    kind = payload.get("type") or "output"
+    if not filename or "/" in filename or "\\" in filename or kind not in ("output", "temp"):
+        raise ValueError("视频来源无效")
+    if subfolder.startswith(("/", "\\")) or ".." in re.split(r"[/\\]", subfolder):
+        raise ValueError("视频目录无效")
+    start, count = (int(payload.get(key, 0)) for key in ("start", "count"))
+    fps = float(payload.get("fps", 0))
+    if start < 0 or count < 1 or not 1 <= fps <= 240 or start + count > 100000:
+        raise ValueError("分镜帧范围无效")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        try:
+            import imageio_ffmpeg  # 可选，部分 ComfyUI 环境自带
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except (ImportError, RuntimeError):
+            raise ValueError("请安装 FFmpeg 并加入 PATH 后播放或导出分镜") from None
+    query = urllib.parse.urlencode({"filename": filename, "subfolder": subfolder, "type": kind})
+    status, _, source = comfy_request("GET", f"/view?{query}", timeout=120)
+    if status != 200:
+        raise ValueError(f"读取成片失败：{status}")
+    with tempfile.TemporaryDirectory(prefix="infisheet-shot-") as tmp:
+        src = Path(tmp) / ("source" + Path(filename).suffix)
+        dst = Path(tmp) / "shot.mp4"
+        src.write_bytes(source)
+        result = subprocess.run([
+            ffmpeg, "-v", "error", "-y", "-ss", str(start / fps), "-i", str(src),
+            "-t", str(count / fps), "-map", "0:v:0", "-map", "0:a?",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", str(dst),
+        ], capture_output=True, timeout=600, check=False)
+        if result.returncode or not dst.is_file() or not dst.stat().st_size:
+            raise ValueError("提取分镜失败，请检查成片和 FFmpeg")
+        return dst.read_bytes()
+
+
 def comfy_reachable(timeout: float = 3) -> bool:
     """一次轻量探测：ComfyUI 到底在不在。
 
@@ -1423,6 +1461,31 @@ def analyze_graph(graph: dict) -> dict:
     }
 
 
+def prepare_music_wav(graph: dict) -> None:
+    """ACE Music 的原保存节点不支持 WAV，仅在提交副本中替换输出。"""
+    node = graph.get("13")
+    if not isinstance(node, dict) or node.get("class_type") != "SaveAudioAdvanced":
+        return
+    source = node.get("inputs") or {}
+    if source.get("format") != "wav" or graph.get("7", {}).get("class_type") != "TextEncodeAceMusicFlash":
+        return
+    spec = (object_info("JosiaMediaSave") or {}).get("JosiaMediaSave", {}).get("input", {})
+    required = spec.get("required", {})
+    if "WAV" not in required.get("音频格式", [[]])[0] or "音频" not in spec.get("optional", {}):
+        raise ValueError("WAV 输出需要 ComfyUI 的 JosiaMediaSave 节点，请检查连接和插件版本")
+    inputs = {}
+    for key, field in required.items():
+        options = field[1] if len(field) > 1 else {}
+        if "default" in options:
+            inputs[key] = options["default"]
+        elif isinstance(field[0], list) and field[0]:
+            inputs[key] = field[0][0]
+        else:
+            raise ValueError(f"JosiaMediaSave 缺少默认参数：{key}")
+    inputs.update(filename_prefix=source["filename_prefix"], 音频格式="WAV", 音频=source["audio"])
+    graph["13"] = {"class_type": "JosiaMediaSave", "inputs": inputs}
+
+
 def collect_artifacts(entry: dict) -> list[dict]:
     """从 /history 条目里抽出产物文件列表。"""
     found: list[dict] = []
@@ -1437,7 +1500,7 @@ def collect_artifacts(entry: dict) -> list[dict]:
                     kind = "image"
                 elif lower.endswith((".mp4", ".webm", ".mkv", ".mov")):
                     kind = "video"
-                elif lower.endswith((".wav", ".mp3", ".flac", ".ogg")):
+                elif lower.endswith((".wav", ".mp3", ".flac", ".ogg", ".opus")):
                     kind = "audio"
                 else:
                     kind = "file"
@@ -3718,6 +3781,13 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- POST 接口 ----------
     def api_post(self, path: str):
+        if path == "/api/h3-director/shot-video":
+            payload = self.read_json() or {}
+            try:
+                video = director_shot_video(payload)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                return self.fail(str(exc), 400)
+            return self._send(200, video, "video/mp4", {"Cache-Control": "no-store"})
         if path.startswith("/api/h3-director/"):
             return self.director_proxy(path, "POST")
         if path == "/mcp":
@@ -3940,6 +4010,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.fail("缺少 API 图（graph）", 400)
             client_id = payload.get("client_id") or PROGRESS_CLIENT
             try:
+                prepare_music_wav(graph)
                 sync_region_loops(graph)
             except ValueError as exc:
                 return self.fail(str(exc), 400)
@@ -4814,7 +4885,7 @@ def graph_kinds(graph: dict) -> list[str]:
             kinds.add("image")
         elif ct in {"SaveVideo", "PreviewVideo", "CreateVideo", "VHS_VideoCombine", "SaveAnimatedWEBP"}:
             kinds.add("video")
-        elif ct in {"SaveAudio", "PreviewAudio"}:
+        elif ct in {"SaveAudio", "SaveAudioAdvanced", "PreviewAudio"}:
             kinds.add("audio")
     return sorted(kinds)
 

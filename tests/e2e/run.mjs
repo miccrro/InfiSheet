@@ -4102,10 +4102,9 @@ try {
       inView: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
     };
   })()`);
-  check('双击空白 → 三种新建节点入口，菜单项图标在文案左边',
+  check('双击空白 → 四种新建节点入口，菜单项图标在文案左边',
     addMenuUi.open && addMenuUi.titles.join('/') === '新建节点'
-      && addMenuUi.labels.length === 3 && addMenuUi.seps === 0
-      && addMenuUi.labels[2] === '加载图片…'
+      && addMenuUi.labels.join('/') === '文本/H3 导演台/空白节点/加载图片…' && addMenuUi.seps === 0
       && addMenuUi.rows.every((r) => r.svg && r.icoW >= 14 && r.ind >= 6 && r.h >= 28)
       && new Set(addMenuUi.rows.map((r) => r.h)).size === 1,
     JSON.stringify(addMenuUi));
@@ -4126,7 +4125,7 @@ try {
     return { focusedMenu: first, one, two, closed: m.classList.contains('hidden') };
   })()`);
   check('双击菜单能用键盘选（↓ 走第一项、再 ↓ 走第二项、Esc 关闭）',
-    addMenuKeys.focusedMenu && addMenuKeys.one === '文本' && addMenuKeys.two === '空白节点'
+    addMenuKeys.focusedMenu && addMenuKeys.one === '文本' && addMenuKeys.two === 'H3 导演台'
       && addMenuKeys.closed, JSON.stringify(addMenuKeys));
 
   // ---- 「加载图片…」：选完就带着图，不是空白节点 ----
@@ -7822,9 +7821,9 @@ try {
       offlineText: off ? off.innerText.replace(/\\s+/g, ' ').trim() : '',
     };
   })()`);
-  check('起始页：五个能力都在，音频暂未开放，剪辑标明不支持',
+  check('起始页：五个能力都在，音频入口可用，剪辑标明不支持',
     capBase.labels.join('/') === '图片生成/视频生成/音频生成/剧本生成/智能剪辑'
-      && capBase.nativeDisabled.join('/') === '音频生成' && /暂未开放/.test(capBase.audioHint)
+      && capBase.nativeDisabled.length === 0 && /ACE Music/.test(capBase.audioHint)
       && capBase.ariaOff.join('/') === '智能剪辑',
     JSON.stringify(capBase.labels) + ' · ariaOff=' + JSON.stringify(capBase.ariaOff));
   // 空态只留一句「也可双击空白处添加节点」。以前这里还有一句「点上面任一可用能力直接放下一个…」，
